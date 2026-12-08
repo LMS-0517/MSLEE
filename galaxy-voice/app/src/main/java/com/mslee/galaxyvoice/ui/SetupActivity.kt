@@ -4,12 +4,12 @@ import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.net.toUri
 import com.mslee.galaxyvoice.R
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.agent.LlmException
@@ -50,7 +50,7 @@ class SetupActivity : AppCompatActivity() {
         binding.rowMic.action.setOnClickListener { requestMic() }
         binding.rowKey.action.setOnClickListener { Ui.askApiKey(this, secure) { refresh() } }
         binding.rowBattery.action.setOnClickListener {
-            open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }
         binding.rowAssistant.action.setOnClickListener {
             open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
@@ -152,7 +152,7 @@ class SetupActivity : AppCompatActivity() {
 
     private fun openAppInfo() {
         try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
         } catch (e: Exception) {
             Ui.toast(this, "설정 > 애플리케이션 > 갤럭시를 직접 열어 주세요.")
         }

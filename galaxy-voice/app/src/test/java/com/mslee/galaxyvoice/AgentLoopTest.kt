@@ -135,6 +135,35 @@ class AgentLoopTest {
         val result = llm.toolResults.last().single()
         assertTrue(result.content.contains("사용자가 거절"))
         assertFalse(result.isError)
+        // 누르지 않았으니 '눌렀는데 화면이 그대로'라는 안내는 붙지 않는다.
+        assertFalse(result.content.contains("달라진 것이 없습니다"))
+    }
+
+    @Test
+    fun `눌러도 화면이 그대로면 그 사실을 알려 준다`() = runTest {
+        val llm = FakeLlm(
+            listOf(
+                call(ToolDefs.OPEN_APP, "app_name" to "카카오톡"),
+                call(ToolDefs.TAP, "element_id" to id(chatList, "검색"), "purpose" to "검색 열기"), // 가짜 폰에서 아무 일도 안 일어나는 버튼
+                call(ToolDefs.SCROLL, "direction" to "down", "element_id" to 0),
+                call(ToolDefs.TAP, "element_id" to id(chatList, "김과장"), "purpose" to "대화방 열기"),
+                say("대화방을 열었습니다."),
+            ),
+        )
+        val out = run(llm, phone())
+
+        assertEquals(Status.DONE, out.status)
+        val opened = llm.toolResults[0].single()
+        val deadTap = llm.toolResults[1].single()
+        val deadScroll = llm.toolResults[2].single()
+        val goodTap = llm.toolResults[3].single()
+        assertFalse(opened.content.contains("달라진 것이 없습니다"))
+        assertTrue(deadTap.content.contains("화면에 달라진 것이 없습니다"))
+        assertFalse(deadTap.isError) // 실패가 아니라 참고 정보다
+        assertTrue(deadScroll.content.contains("화면에 달라진 것이 없습니다"))
+        assertFalse(goodTap.content.contains("달라진 것이 없습니다"))
+        // 기록에도 같은 안내가 남아, 공유받았을 때 헛눌림을 알아볼 수 있다.
+        assertTrue(out.trace[1].result.contains("달라진 것이 없습니다"))
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.mslee.galaxyvoice.service
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -374,13 +375,14 @@ class VoiceController(
         }
     }
 
-    @Suppress("DEPRECATION")
+    /** 빠른 설정 타일을 누르면 알림창이 펼쳐진 채이므로 닫는다. 안드로이드 11에는 전용 동작이 없어 뒤로 키를 쓴다. */
     private fun closeShade() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
         } else {
-            service.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+            AccessibilityService.GLOBAL_ACTION_BACK
         }
+        service.performGlobalAction(action)
     }
 
     private companion object {
