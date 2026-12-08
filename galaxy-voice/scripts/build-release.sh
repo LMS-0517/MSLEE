@@ -27,6 +27,7 @@ fi
 export GV_KEYSTORE GV_KEYSTORE_PASSWORD
 
 cd "$PROJ"
+bash "$PROJ/scripts/fetch-wake-engine.sh"
 echo "1/4 단위 테스트"
 ./gradlew --no-daemon -q --console=plain :app:testDebugUnitTest
 

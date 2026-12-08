@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.agent.AgentConfig
 import com.mslee.galaxyvoice.core.safety.BlockedApps
+import com.mslee.galaxyvoice.core.voice.WakeSensitivity
 
 /** 마이크를 여는 방식. */
 enum class MicPath(val label: String) {
@@ -114,12 +115,26 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("follow_up", true)
         set(value) = prefs.edit { putBoolean("follow_up", value) }
 
-    /** 음악·영상이 나오는 중에도 명령이 끝난 뒤 이어서 들을지(듣는 동안 소리가 멈춘다). */
     /** 자동 스크롤 간격(초). "더 빠르게"·"더 느리게"로 바꾼 값을 기억한다. */
     var scrollSeconds: Int
         get() = prefs.getInt("scroll_seconds", 5).coerceIn(1, 60)
         set(value) = prefs.edit { putInt("scroll_seconds", value.coerceIn(1, 60)) }
 
+    /** "갤럭시"라고 부르면 버튼을 누르지 않아도 듣기 시작한다(화면이 켜져 있는 동안 마이크를 계속 듣는다). */
+    var wakeWord: Boolean
+        get() = prefs.getBoolean("wake_word", false)
+        set(value) = prefs.edit { putBoolean("wake_word", value) }
+
+    var wakeSensitivity: WakeSensitivity
+        get() = enumOr("wake_sensitivity", WakeSensitivity.NORMAL)
+        set(value) = prefs.edit { putString("wake_sensitivity", value.name) }
+
+    /** 호출어 시험에서 "이렇게 들려도 호출어"라고 더한 말(한 줄에 하나). */
+    var wakeExtra: List<String>
+        get() = lines("wake_extra")
+        set(value) = prefs.edit { putString("wake_extra", value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")) }
+
+    /** 음악·영상이 나오는 중에도 명령이 끝난 뒤 이어서 들을지(듣는 동안 소리가 멈춘다). */
     var followUpOverMusic: Boolean
         get() = prefs.getBoolean("follow_up_music", false)
         set(value) = prefs.edit { putBoolean("follow_up_music", value) }

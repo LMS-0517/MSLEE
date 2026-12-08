@@ -16,8 +16,10 @@ android {
         applicationId = "com.mslee.galaxyvoice"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
+        // 호출어 엔진(네이티브 라이브러리)은 폰에서 쓰는 ARM용만 넣는다. 에뮬레이터용(x86)을 빼면 APK가 절반이 된다.
+        ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -53,6 +55,12 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // 호출어 엔진이 실제로 쓰는 것은 jni·onnxruntime 두 개다. 나머지 API 라이브러리는 뺀다.
+            excludes += setOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so")
+            // APK 안에서 압축해 둔다(내려받는 크기를 줄인다. 설치할 때 폰이 풀어 쓴다).
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
@@ -67,6 +75,11 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // 호출어 엔진을 진짜 모델로 돌려 보는 시험(WakeNativeTest)은 PC용 네이티브 라이브러리가 있을 때만 돈다.
+        unitTests.all { test ->
+            System.getenv("GV_WAKE_NATIVE")?.let { test.jvmArgs("-Djava.library.path=$it") }
+            test.maxHeapSize = "2g"
+        }
     }
 
     lint {
@@ -94,6 +107,9 @@ dependencies {
     // Claude 공식 SDK(코틀린에서는 Java SDK를 쓴다)
     implementation("com.anthropic:anthropic-java:3.18.0")
     implementation(kotlin("reflect"))
+
+    // 호출어("갤럭시")를 폰 안에서 알아듣는 엔진. 파일이 커서 저장소에 없다: scripts/fetch-wake-engine.sh로 받는다.
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

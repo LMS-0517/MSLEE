@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.action.AppIndex
@@ -31,6 +33,7 @@ import com.mslee.galaxyvoice.core.screen.Role
 import com.mslee.galaxyvoice.core.voice.Corrections
 import com.mslee.galaxyvoice.core.voice.Echo
 import com.mslee.galaxyvoice.core.voice.Utterance
+import com.mslee.galaxyvoice.core.voice.WakeDetector
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
@@ -49,6 +52,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -93,6 +97,7 @@ class VoiceController(
     private val device get() = service.device
 
     private var job: Job? = null
+    private val main = Handler(Looper.getMainLooper())
 
     /** 뒤에서 도는 일(연속 재생·자동 스크롤). 대화하는 동안에는 멈춰 두고, 대화가 끝나면 이어서 한다. */
     private var routine: Routine? = null
@@ -122,6 +127,12 @@ class VoiceController(
         session(null)
     }
 
+    /** "갤럭시"라고 불러서 깨어났을 때. 대화 중이면 무시한다. */
+    fun startFromWake(wake: WakeDetector.Wake) {
+        if (busy) return
+        start { session(null, wake) }
+    }
+
     /** 앱 화면에서 글자로 입력한 명령. */
     fun runTyped(text: String) = start { session(text) }
 
@@ -142,7 +153,7 @@ class VoiceController(
 
     private fun start(block: suspend () -> Unit) {
         val previous = job
-        job = scope.launch {
+        val mine = scope.launch(start = CoroutineStart.LAZY) {
             // 앞의 일이 화면 정리까지 끝낸 뒤에 시작한다. 기다리는 동안 이 일이 취소되어도 끝까지 기다려야
             // 그다음 일이 앞의 일의 정리와 겹치지 않는다.
             withContext(NonCancellable) {
@@ -170,6 +181,11 @@ class VoiceController(
                 resumeRoutine()
             }
         }
+        job = mine
+        // 대화하는 동안에는 호출어 듣기가 마이크를 놓고, 대화가 끝나면 다시 듣는다.
+        service.wake?.refresh()
+        mine.invokeOnCompletion { main.post { service.wake?.refresh() } }
+        mine.start()
     }
 
     /** 맡아 둔 일이 있으면 뒤에서 (다시) 돌린다. 끝나면 까닭을 잠깐 보여 준다. */
@@ -224,7 +240,11 @@ class VoiceController(
 
     // ── 대화 한 번(명령 한 건 또는 이어지는 여러 건) ─────────────
 
-    private suspend fun session(typed: String?) {
+    /**
+     * @param typed 앱 화면에서 글자로 넣은 명령
+     * @param wake "갤럭시"라고 불러서 시작했을 때 들은 것. 뒤에 이어 말한 명령이 있으면 다시 묻지 않고 그 말로 시작한다.
+     */
+    private suspend fun session(typed: String?, wake: WakeDetector.Wake? = null) {
         if (locked()) {
             // 잠금 화면에서는 화면을 읽지도 조작하지도 않는다.
             say("잠금을 푼 뒤에 다시 불러 주세요.")
@@ -234,16 +254,32 @@ class VoiceController(
         // 부르기 전에 음악이 나오고 있었는지(듣는 동안에는 음악 앱이 잠깐 멈춘다).
         var musicBefore = device.audioPlaying() == true
         var alternatives: List<String> = emptyList()
+        // 호출어 뒤에 이어 말한 명령은 폰 안의 작은 인식기가 받아 적은 것이라 틀린 글자가 있을 수 있다.
+        var byWake = false
         var text = if (typed != null) {
             overlay.setBubbleState(BubbleState.WORKING)
             overlay.showStatus("준비하는 중", typed)
             typed
+        } else if (wake != null && wake.rest.isNotBlank()) {
+            if (settings.listenTone) beep()
+            overlay.setBubbleState(BubbleState.WORKING)
+            note("호출어로 깨어남: \"${wake.text}\"")
+            byWake = true
+            corrections.apply(wake.rest)
         } else {
+            if (wake != null) note("호출어로 깨어남: \"${wake.text}\"")
             refreshHints()
-            when (val heard = listen("말씀하세요", probe = true, tone = true)) {
+            // 부른 것이 아닌데 잘못 깨어났을 수도 있다. 그때 조용하면 안내 없이 물러난다.
+            when (val heard = listen("말씀하세요", probe = wake == null, tone = true)) {
                 is Result.Heard -> polish(heard, "말씀하세요").also { alternatives = it.alternatives }.text
                 is Result.Failed -> {
-                    reportListenFailure(heard)
+                    if (wake != null && heard.reason == Reason.NO_SPEECH) {
+                        notes.clear()
+                        overlay.showStatus("갤럭시", "부르신 뒤 말씀이 없어 듣기를 마칩니다")
+                        delay(1000)
+                    } else {
+                        reportListenFailure(heard)
+                    }
                     return
                 }
             }
@@ -266,7 +302,8 @@ class VoiceController(
                 device.awaitSettle(long = true)
             }
             val routineBefore = routine
-            val record = newRunner().run(text, history.toList(), alternatives, soundWas = musicBefore)
+            val record = newRunner().run(text, history.toList(), alternatives, soundWas = musicBefore, byWake = byWake)
+            byWake = false
             if (routine != null && routine !== routineBefore) {
                 // 방금 연속 재생·자동 스크롤을 맡았다. 결과만 알리고 대화를 마쳐야 그 일이 시작된다.
                 if (record.spoken.isBlank()) delay(300) else say(record.spoken)

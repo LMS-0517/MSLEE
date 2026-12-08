@@ -7,3 +7,6 @@
 
 # OpenTelemetry API(SDK가 끌어오는 라이브러리)가 가리키는 컴파일 전용 표시. 실행할 때는 쓰이지 않는다.
 -dontwarn com.google.auto.value.AutoValue
+
+# 호출어 엔진(sherpa-onnx)은 네이티브 코드가 클래스·필드를 이름으로 찾는다. 줄이거나 지우면 안 된다.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

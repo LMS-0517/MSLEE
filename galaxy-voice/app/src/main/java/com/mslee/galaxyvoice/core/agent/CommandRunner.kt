@@ -54,12 +54,14 @@ class CommandRunner(
      * @param alternatives 음성 인식기가 함께 준 다른 후보. 첫 후보로는 앱·버튼을 못 찾는데 다른 후보로 찾으면
      *   그 후보를 쓴다([CommandPicker]). Claude에게도 "다르게 들렸을 수 있는 말"로 알려 준다.
      * @param soundWas 명령을 듣기 직전에 음악·영상 소리가 나고 있었는지([AgentLoop.run] 참고).
+     * @param byWake "갤럭시"라고 부른 뒤 이어 말한 것을 폰 안의 작은 인식기로 받아 적은 명령인지.
      */
     suspend fun run(
         rawCommand: String,
         history: List<Exchange> = emptyList(),
         alternatives: List<String> = emptyList(),
         soundWas: Boolean = false,
+        byWake: Boolean = false,
     ): CommandRecord {
         val startedAt = nowMillis()
         var command = FastCommands.stripWakeName(rawCommand)
@@ -110,11 +112,11 @@ class CommandRunner(
                 ),
             )
             val agent = AgentLoop(client, device, user, policy, config(), nowMillis, startRoutine, scrollSeconds).also { loop = it }
-            val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso, soundWas)
+            val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso, soundWas, byWake)
             val shrugged = out.status == Status.DONE && out.spoken.trim().trim('.', ' ') == SystemPrompt.IGNORE
-            // 버튼을 누르지 않고 이어 들은 말(이전 대화가 있는 말)만 조용히 넘긴다.
+            // 버튼을 누르지 않고 들은 말(이어 들은 말, 호출어로 시작한 말)만 조용히 넘긴다.
             // 버튼을 눌러 직접 시킨 첫 명령은 못 알아들었다고 알려 다시 말하게 한다.
-            val ignored = shrugged && out.steps == 0 && history.isNotEmpty()
+            val ignored = shrugged && out.steps == 0 && (history.isNotEmpty() || byWake)
             val spoken = when {
                 ignored -> ""
                 shrugged -> "무슨 말씀인지 잘 알아듣지 못했습니다. 다시 한번 말씀해 주세요."
