@@ -115,6 +115,11 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putBoolean("follow_up", value) }
 
     /** 음악·영상이 나오는 중에도 명령이 끝난 뒤 이어서 들을지(듣는 동안 소리가 멈춘다). */
+    /** 자동 스크롤 간격(초). "더 빠르게"·"더 느리게"로 바꾼 값을 기억한다. */
+    var scrollSeconds: Int
+        get() = prefs.getInt("scroll_seconds", 5).coerceIn(1, 60)
+        set(value) = prefs.edit { putInt("scroll_seconds", value.coerceIn(1, 60)) }
+
     var followUpOverMusic: Boolean
         get() = prefs.getBoolean("follow_up_music", false)
         set(value) = prefs.edit { putBoolean("follow_up_music", value) }

@@ -12,6 +12,10 @@ import android.util.Log
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.action.MediaAction
+import com.mslee.galaxyvoice.core.agent.AutoPlay
+import com.mslee.galaxyvoice.core.agent.AutoScroll
+import com.mslee.galaxyvoice.core.agent.Routine
 import com.mslee.galaxyvoice.core.agent.CommandRecord
 import com.mslee.galaxyvoice.core.agent.CommandRunner
 import com.mslee.galaxyvoice.core.agent.Exchange
@@ -54,6 +58,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -88,6 +93,10 @@ class VoiceController(
     private val device get() = service.device
 
     private var job: Job? = null
+
+    /** 뒤에서 도는 일(연속 재생·자동 스크롤). 대화하는 동안에는 멈춰 두고, 대화가 끝나면 이어서 한다. */
+    private var routine: Routine? = null
+    private var routineJob: Job? = null
     private var command = ""
     private var llm: Triple<String, String, ClaudeLlmClient>? = null
 
@@ -122,6 +131,8 @@ class VoiceController(
     }
 
     fun shutdown() {
+        routine = null
+        routineJob?.cancel()
         stop()
         scope.cancel()
         speechOut.shutdown()
@@ -134,7 +145,11 @@ class VoiceController(
         job = scope.launch {
             // 앞의 일이 화면 정리까지 끝낸 뒤에 시작한다. 기다리는 동안 이 일이 취소되어도 끝까지 기다려야
             // 그다음 일이 앞의 일의 정리와 겹치지 않는다.
-            withContext(NonCancellable) { previous?.cancelAndJoin() }
+            withContext(NonCancellable) {
+                previous?.cancelAndJoin()
+                // 뒤에서 도는 일은 대화하는 동안 멈춰 둔다(마이크가 열리면 음악이 멈추고, 화면도 함께 쓰기 때문).
+                routineJob?.cancelAndJoin()
+            }
             ensureActive()
             try {
                 block()
@@ -152,8 +167,59 @@ class VoiceController(
                 overlay.hideConfirm()
                 overlay.hideStatus()
                 overlay.setBubbleState(BubbleState.IDLE)
+                resumeRoutine()
             }
         }
+    }
+
+    /** 맡아 둔 일이 있으면 뒤에서 (다시) 돌린다. 끝나면 까닭을 잠깐 보여 준다. */
+    private fun resumeRoutine() {
+        val r = routine ?: return
+        if (!scope.isActive) return
+        routineJob = scope.launch {
+            overlay.keepAwake(true)
+            try {
+                val why = r.run { now ->
+                    overlay.showStatus(now.title, "${now.progress} · 멈추려면 버튼을 누르고 ‘그만’")
+                    launch {
+                        delay(ROUTINE_STATUS_MS)
+                        overlay.hideStatus()
+                    }
+                }
+                routine = null
+                overlay.showStatus(r.title, why)
+                delay(ROUTINE_END_MS)
+                overlay.hideStatus()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "뒤에서 돌던 일이 오류로 끝남", e)
+                routine = null
+            } finally {
+                overlay.keepAwake(false)
+            }
+        }
+    }
+
+    /**
+     * 뒤에서 도는 일이 있을 때 들은 말이 그 일을 다루는 말이면("그만", "더 빠르게") 여기서 처리한다.
+     * @return 처리했으면 true.
+     */
+    private suspend fun controlRoutine(text: String): Boolean {
+        val r = routine ?: return false
+        when (Routine.control(text) ?: return false) {
+            Routine.Control.STOP -> {
+                routine = null
+                if (r is AutoPlay) device.media(MediaAction.PAUSE)
+                say("${r.title}을 멈췄습니다.")
+            }
+            Routine.Control.FASTER, Routine.Control.SLOWER -> {
+                val changed = r.pace(Routine.control(text) == Routine.Control.FASTER) ?: return false
+                (r as? AutoScroll)?.let { settings.scrollSeconds = it.seconds }
+                say(changed)
+            }
+        }
+        return true
     }
 
     // ── 대화 한 번(명령 한 건 또는 이어지는 여러 건) ─────────────
@@ -185,6 +251,7 @@ class VoiceController(
         val history = ArrayDeque<Exchange>()
         var turns = 0
         while (true) {
+            if (controlRoutine(text)) return
             if (typed == null && FastCommands.isClosing(text)) {
                 overlay.showStatus("갤럭시", "네, 여기까지 하겠습니다")
                 delay(700)
@@ -198,7 +265,13 @@ class VoiceController(
                 device.press(Key.HOME)
                 device.awaitSettle(long = true)
             }
+            val routineBefore = routine
             val record = newRunner().run(text, history.toList(), alternatives, soundWas = musicBefore)
+            if (routine != null && routine !== routineBefore) {
+                // 방금 연속 재생·자동 스크롤을 맡았다. 결과만 알리고 대화를 마쳐야 그 일이 시작된다.
+                if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+                return
+            }
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
             // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
@@ -353,6 +426,11 @@ class VoiceController(
             save(LogEntry(withNotes, settings.model))
             device.warmUp()
         },
+        startRoutine = { r ->
+            routine = r
+            true
+        },
+        scrollSeconds = { settings.scrollSeconds },
     )
 
     /** 기록은 부가 기능이다. 저장 공간이 없어 쓰지 못해도 명령 처리에는 영향을 주지 않는다. */
@@ -785,6 +863,8 @@ class VoiceController(
         const val SCREEN_TEST_LINES = 25
 
         /** 말이 끊긴 것 같을 때 뒷말을 붙여 듣는 최대 횟수. */
+        const val ROUTINE_STATUS_MS = 3500L
+        const val ROUTINE_END_MS = 2500L
         const val MUSIC_RESUME_CHECKS = 4
         const val MUSIC_RESUME_GAP_MS = 200L
         const val MAX_APPENDS = 3

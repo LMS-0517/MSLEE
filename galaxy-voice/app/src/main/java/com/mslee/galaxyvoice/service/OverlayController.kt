@@ -45,6 +45,7 @@ class OverlayController(
     private var bubbleState = BubbleState.IDLE
     private var status: OverlayStatusBinding? = null
     private var confirm: OverlayConfirmBinding? = null
+    private var awake: View? = null
 
     private fun dp(value: Int): Int = (value * density).roundToInt()
 
@@ -234,6 +235,29 @@ class OverlayController(
         status = null
     }
 
+    /**
+     * 뒤에서 도는 일(연속 재생·자동 스크롤)이 있는 동안 화면이 꺼지지 않게 한다.
+     * 보이지 않는 점 하나짜리 창을 띄워 둔다. 터치는 통과한다.
+     */
+    fun keepAwake(on: Boolean) {
+        if (!on) {
+            awake?.let { remove(it) }
+            awake = null
+            return
+        }
+        if (awake != null) return
+        val view = View(service)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        if (add(view, params)) awake = view
+    }
+
     // ── 확인창 ─────────────────────────────────────────────────
 
     fun showConfirm(request: ConfirmRequest, onAnswer: (Boolean) -> Unit) {
@@ -263,6 +287,7 @@ class OverlayController(
     }
 
     fun destroy() {
+        keepAwake(false)
         hideConfirm()
         hideStatus()
         hideBubble()

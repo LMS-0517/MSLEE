@@ -53,6 +53,10 @@ class AgentLoop(
     private val policy: SafetyPolicy,
     private val config: AgentConfig = AgentConfig(),
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    /** 명령이 끝난 뒤 뒤에서 돌 일(연속 재생·자동 스크롤)을 맡긴다. 맡을 수 없는 상황이면 false. */
+    private val startRoutine: (Routine) -> Boolean = { false },
+    /** 자동 스크롤의 기본 간격(초). */
+    private val scrollSeconds: () -> Int = { AutoScroll.DEFAULT_SECONDS },
 ) {
     private val trace = ArrayList<TraceStep>()
     private var usage = Usage()
@@ -67,6 +71,9 @@ class AgentLoop(
 
     /** 방금 눌렀는데 아무 일도 없었던 자리. 같은 자리를 다시 누르면 접근성 클릭 대신 직접 터치한다. */
     private var deadTap: String? = null
+
+    /** 명령을 듣기 직전에 소리가 나고 있었고, 그 뒤로 화면을 건드리지 않았다(지금 조용해도 그 곡은 '재생 중'으로 본다). */
+    private var soundHeld = false
 
     /** 취소되었을 때도 그때까지의 기록을 남길 수 있게 바깥에서 읽는다. */
     val traceSoFar: List<TraceStep> get() = trace
@@ -88,6 +95,7 @@ class AgentLoop(
         soundWas: Boolean = false,
     ): AgentOutcome {
         this.apps = apps
+        soundHeld = soundWas
         val startedAt = nowMillis()
         var soundNow = device.audioPlaying()
         if (soundWas && soundNow == false) {
@@ -151,6 +159,7 @@ class AgentLoop(
                 // 누른 뒤 글로 된 화면이 그대로면 아이콘만 바뀌었을 수 있다. 화면 사진을 함께 보내 직접 보게 한다.
                 val tapped = call.name == ToolDefs.TAP || call.name == ToolDefs.LONG_PRESS
                 // 사진 보기나 기다리기는 '안 눌린 자리' 기억을 지우지 않는다(화면이 바뀌면 어차피 맞지 않는다).
+                if (step.acted) soundHeld = false
                 if (step.acted) deadTap = if (unchanged && call.name == ToolDefs.TAP) tapKey(call.int("element_id")) else null
                 val photo = step.image ?: if (unchanged && tapped) capture() else null
                 val message = step.message + when {
@@ -200,6 +209,8 @@ class AgentLoop(
         ToolDefs.ASK_USER -> askUser(call)
         ToolDefs.LOOK -> look()
         ToolDefs.MEDIA -> media(call)
+        ToolDefs.AUTOPLAY -> autoplay(call)
+        ToolDefs.AUTOSCROLL -> autoscroll(call)
         else -> fail("'${call.name}'은(는) 없는 도구입니다.")
     }
 
@@ -340,6 +351,39 @@ class AgentLoop(
         return result(r, "${action.label} 미디어 키를 보냈습니다.", "${action.label}을(를) 하지 못했습니다.")
     }
 
+    private suspend fun autoplay(call: ToolCall): Step {
+        screen = device.snapshot()
+        if (screen.blocked) return fail(SafetyPolicy.BLOCKED_SCREEN)
+        val e = element(call) ?: return noElement(call)
+        if (policy.checkTap(e, screen, null) != Verdict.Allow) return fail("이 버튼은 확인이 필요해 연속 재생에 쓸 수 없습니다.")
+        val seconds = (call.int("seconds_each") ?: 0).coerceAtLeast(0)
+        val playing = device.audioPlaying()
+        if (playing == null && seconds == 0) {
+            return fail("이 폰에서는 소리가 끝났는지 알 수 없습니다. seconds_each에 한 곡을 들을 시간을 넣어 다시 호출하세요.")
+        }
+        val routine = AutoPlay.create(device, policy, screen, e, seconds, playingNow = playing == true || soundHeld)
+            ?: return fail("이 화면에서 [${e.id}]와 같은 모양의 버튼이 하나뿐이라 차례로 넘길 목록을 찾지 못했습니다. 줄마다 있는 재생 버튼의 번호를 주세요.")
+        if (!startRoutine(routine)) return fail("지금은 연속 재생을 맡을 수 없습니다.")
+        user.status("연속 재생 준비")
+        return ok(
+            "연속 재생을 맡았습니다(같은 모양의 버튼 ${routine.found}개 확인). 당신의 답이 끝나면 \"${routine.nowPlaying}\"부터 " +
+                "차례로 틀고, 소리가 끝날 때마다 다음 줄을 누릅니다. 재생 버튼을 직접 누르지 말고, 연속 재생을 시작한다고 한 문장으로 답하고 마치세요.",
+        )
+    }
+
+    private suspend fun autoscroll(call: ToolCall): Step {
+        screen = device.snapshot()
+        if (screen.blocked) return fail(SafetyPolicy.BLOCKED_SCREEN)
+        val direction = Direction.of(call.string("direction")) ?: Direction.DOWN
+        val seconds = (call.int("seconds") ?: 0).takeIf { it > 0 } ?: scrollSeconds()
+        val routine = AutoScroll(device, screen.packageName, direction, seconds)
+        if (!startRoutine(routine)) return fail("지금은 자동 스크롤을 맡을 수 없습니다.")
+        return ok(
+            "자동 스크롤을 맡았습니다. 당신의 답이 끝나면 ${routine.seconds}초마다 화면을 넘깁니다. 직접 scroll하지 말고, " +
+                "자동 스크롤을 시작하며 '그만', '더 빠르게', '더 느리게'로 조절할 수 있다고 한 문장으로 답하고 마치세요.",
+        )
+    }
+
     /** 화면 사진을 찍어 요소 번호를 그려 보낸다. 차단 앱 화면은 찍지 않는다. */
     private suspend fun look(): Step {
         if (config.maxLooks <= 0) return fail("화면 사진 보기가 설정에서 꺼져 있습니다. 글로 된 [현재 화면]으로 판단하세요.")
@@ -386,6 +430,8 @@ class AgentLoop(
             ToolDefs.WAIT -> "wait ${call.int("seconds")}"
             ToolDefs.ASK_USER -> "ask_user ${call.string("question")}"
             ToolDefs.MEDIA -> "media ${call.string("action")}"
+            ToolDefs.AUTOPLAY -> "autoplay $e ${call.int("seconds_each") ?: 0}초".trim()
+            ToolDefs.AUTOSCROLL -> "autoscroll ${call.string("direction")} ${call.int("seconds") ?: 0}초"
             ToolDefs.LOOK -> "look ${call.string("reason").orEmpty()}".trim()
             else -> call.name
         }

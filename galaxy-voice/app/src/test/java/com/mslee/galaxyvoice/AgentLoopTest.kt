@@ -321,7 +321,7 @@ class AgentLoopTest {
     fun `시간 한도를 넘으면 멈춘다`() = runTest {
         var clock = 0L
         val llm = FakeLlm((1..10).map { call(ToolDefs.SCROLL, "direction" to "down", "element_id" to 0) })
-        val loop = AgentLoop(llm, phone(), FakeUser(), SafetyPolicy(), AgentConfig(maxMillis = 1000)) { clock.also { clock += 600 } }
+        val loop = AgentLoop(llm, phone(), FakeUser(), SafetyPolicy(), AgentConfig(maxMillis = 1000), nowMillis = { clock.also { clock += 600 } })
         val out = loop.run("아래로 계속 내려줘", AppIndex(TEST_APPS), "지금")
         assertEquals(Status.TIME_LIMIT, out.status)
     }

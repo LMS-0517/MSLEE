@@ -571,11 +571,21 @@ class AndroidDevice(
      * [direction] 쪽의 내용이 보이도록 영역 안에서 민다. 손을 뗄 때 속도가 남으면 화면이 멋대로 더
      * 굴러가므로, 끝에서 잠깐 멈췄다가 뗀다.
      */
-    private suspend fun swipe(area: Rect, direction: Direction): Boolean {
+    override suspend fun glide(direction: Direction, percent: Int): ActionResult {
+        val b = screenBounds() ?: return ActionResult.fail("화면 크기를 알 수 없습니다")
+        val span = (percent.coerceIn(5, 80)) / 100f
+        return if (swipe(Rect(b.left, b.top, b.right, b.bottom), direction, span, GLIDE_MS)) {
+            ActionResult.OK
+        } else {
+            ActionResult.fail("터치 동작이 취소되었습니다")
+        }
+    }
+
+    private suspend fun swipe(area: Rect, direction: Direction, span: Float = SWIPE_SPAN, millis: Long = SWIPE_MS): Boolean {
         val cx = area.exactCenterX()
         val cy = area.exactCenterY()
-        val dx = area.width() * SWIPE_SPAN / 2
-        val dy = area.height() * SWIPE_SPAN / 2
+        val dx = area.width() * span / 2
+        val dy = area.height() * span / 2
         val (from, to) = when (direction) {
             Direction.DOWN -> (cx to cy + dy) to (cx to cy - dy)
             Direction.UP -> (cx to cy - dy) to (cx to cy + dy)
@@ -587,8 +597,8 @@ class AndroidDevice(
             lineTo(to.first, to.second)
         }
         val hold = Path().apply { moveTo(to.first, to.second) }
-        val first = GestureDescription.StrokeDescription(move, 0, SWIPE_MS, true)
-        val second = first.continueStroke(hold, SWIPE_MS, SWIPE_HOLD_MS, false)
+        val first = GestureDescription.StrokeDescription(move, 0, millis, true)
+        val second = first.continueStroke(hold, millis, SWIPE_HOLD_MS, false)
         val gesture = GestureDescription.Builder().addStroke(first).addStroke(second).build()
         val touched = RectF(
             minOf(from.first, to.first), minOf(from.second, to.second),
@@ -640,6 +650,7 @@ class AndroidDevice(
         const val TAP_MS = 60L
         const val LONG_PRESS_MS = 700L
         const val SWIPE_MS = 350L
+        const val GLIDE_MS = 700L
         const val SWIPE_HOLD_MS = 150L
         const val SWIPE_SPAN = 0.5f
         const val VOLUME_STEPS = 2
