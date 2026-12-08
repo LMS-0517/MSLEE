@@ -1,0 +1,490 @@
+package com.mslee.galaxyvoice.service
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.AlarmClock
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.accessibility.AccessibilityWindowInfo
+import com.mslee.galaxyvoice.core.action.ActionResult
+import com.mslee.galaxyvoice.core.action.AppEntry
+import com.mslee.galaxyvoice.core.action.Device
+import com.mslee.galaxyvoice.core.action.Direction
+import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.action.VolumeChange
+import com.mslee.galaxyvoice.core.screen.Bounds
+import com.mslee.galaxyvoice.core.screen.Element
+import com.mslee.galaxyvoice.core.screen.ScreenReader
+import com.mslee.galaxyvoice.core.screen.ScreenSnapshot
+import com.mslee.galaxyvoice.data.AppSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+
+/**
+ * 접근성 서비스로 실제 폰을 조작한다.
+ * 누르기·입력은 먼저 요소에 직접 명령을 보내고(정확하고 화면 위 버튼에 가려지지 않는다),
+ * 그게 안 되는 요소만 손가락 동작을 흉내 내어 다시 시도한다.
+ */
+class AndroidDevice(
+    private val service: VoiceAccessibilityService,
+    private val settings: AppSettings,
+) : Device {
+    private val reader = ScreenReader()
+    private val pm get() = service.packageManager
+
+    @Volatile private var apps: List<AppEntry> = emptyList()
+    @Volatile private var appsLoadedAt = 0L
+    @Volatile private var appsLoading = false
+
+    // ── 앱 목록 ────────────────────────────────────────────────
+
+    /** 앱 목록은 읽는 데 시간이 걸려서 미리 읽어 두고, 오래되면 뒤에서 새로 읽는다. */
+    override fun installedApps(): List<AppEntry> {
+        val current = apps
+        if (current.isEmpty()) return loadApps()
+        if (SystemClock.elapsedRealtime() - appsLoadedAt > APPS_FRESH_MS) warmUp()
+        return current
+    }
+
+    fun warmUp() {
+        if (appsLoading) return
+        appsLoading = true
+        thread(name = "gv-apps", isDaemon = true) {
+            try {
+                loadApps()
+            } catch (e: Exception) {
+                // 다음에 다시 읽는다
+            } finally {
+                appsLoading = false
+            }
+        }
+    }
+
+    private fun loadApps(): List<AppEntry> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val list = pm.queryIntentActivities(launcher, 0).mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            if (pkg == service.packageName) return@mapNotNull null
+            val label = info.loadLabel(pm).toString().trim()
+            if (label.isEmpty()) null else AppEntry(label, pkg)
+        }
+        apps = list
+        appsLoadedAt = SystemClock.elapsedRealtime()
+        return list
+    }
+
+    private fun labelOf(packageName: String): String {
+        if (packageName.isEmpty()) return "알 수 없음"
+        apps.firstOrNull { it.packageName == packageName }?.let { return it.label }
+        return try {
+            pm.getApplicationInfo(packageName, 0).loadLabel(pm).toString()
+        } catch (e: Exception) {
+            packageName
+        }
+    }
+
+    // ── 화면 읽기 ──────────────────────────────────────────────
+
+    override suspend fun snapshot(): ScreenSnapshot = withContext(Dispatchers.Default) {
+        val root = activeRoot() ?: return@withContext ScreenSnapshot.unreadable()
+        val pkg = root.packageName?.toString().orEmpty()
+        val label = labelOf(pkg)
+        // 차단 앱은 화면 요소를 아예 훑지 않는다.
+        if (settings.blockedApps().isBlocked(pkg, label)) return@withContext ScreenSnapshot.blocked(pkg, label)
+        try {
+            reader.read(AndroidUiNode(root), pkg, label, screenBounds())
+        } catch (e: Exception) {
+            ScreenSnapshot.unreadable(pkg, label)
+        }
+    }
+
+    /** 지금 앞에 있는 앱의 패키지 이름. 알 수 없으면 빈 문자열. */
+    fun foregroundPackage(): String = activeRoot()?.packageName?.toString().orEmpty()
+
+    fun foregroundIsOwnApp(): Boolean = foregroundPackage() == service.packageName
+
+    /** 이 앱의 화면(듣기 화면 등)이 닫히고 다른 앱이 다시 앞에 올 때까지 기다린다. */
+    suspend fun awaitOtherApp(maxMillis: Long = 1500) {
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < maxMillis) {
+            val pkg = withContext(Dispatchers.Default) { foregroundPackage() }
+            if (pkg.isNotEmpty() && pkg != service.packageName) return
+            delay(80)
+        }
+    }
+
+    private fun activeRoot(): AccessibilityNodeInfo? {
+        val root = try {
+            service.rootInActiveWindow
+        } catch (e: Exception) {
+            null
+        }
+        if (root != null && root.packageName?.toString() != service.packageName) return root
+        // 떠 있는 버튼을 만지는 동안에는 우리 오버레이가 '활성 창'으로 잡힐 수 있다. 그때는 앱 창을 직접 찾는다.
+        val windows = try {
+            service.windows
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val window = appWindows.firstOrNull { it.isFocused } ?: appWindows.firstOrNull { it.isActive } ?: appWindows.firstOrNull()
+        return window?.root ?: root
+    }
+
+    private fun screenBounds(): Bounds? = try {
+        val b = service.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        Bounds(b.left, b.top, b.right, b.bottom)
+    } catch (e: Exception) {
+        null
+    }
+
+    override suspend fun awaitSettle(long: Boolean) {
+        val start = SystemClock.uptimeMillis()
+        val min = if (long) 700L else 250L
+        val max = if (long) 4000L else 2500L
+        val quiet = if (long) 500L else 350L
+        while (true) {
+            delay(60)
+            val now = SystemClock.uptimeMillis()
+            val elapsed = now - start
+            if (elapsed >= max) return
+            if (elapsed >= min && now - service.lastUiEventAt >= quiet) return
+        }
+    }
+
+    // ── 누르기·입력·넘기기 ─────────────────────────────────────
+
+    override suspend fun tap(element: Element): ActionResult = onNode(element) { node ->
+        val target = selfOrAncestor(node) { it.isClickable }
+        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@onNode ActionResult.OK
+        val r = boundsOf(node) ?: return@onNode ActionResult.fail("요소가 화면 밖에 있습니다")
+        if (tapAt(r.exactCenterX(), r.exactCenterY(), TAP_MS)) ActionResult.OK else ActionResult.fail("터치 동작이 취소되었습니다")
+    }
+
+    override suspend fun longPress(element: Element): ActionResult = onNode(element) { node ->
+        val target = selfOrAncestor(node) { it.isLongClickable }
+        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return@onNode ActionResult.OK
+        val r = boundsOf(node) ?: return@onNode ActionResult.fail("요소가 화면 밖에 있습니다")
+        if (tapAt(r.exactCenterX(), r.exactCenterY(), LONG_PRESS_MS)) ActionResult.OK else ActionResult.fail("터치 동작이 취소되었습니다")
+    }
+
+    override suspend fun typeText(element: Element, text: String): ActionResult = onNode(element) { node ->
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return@onNode ActionResult.OK
+        // 글자 넣기를 받지 않는 입력칸은 붙여넣기로 다시 시도한다(이때 클립보드 내용이 바뀐다).
+        if (paste(node, text)) ActionResult.OK else ActionResult.fail("이 입력칸은 글자 입력을 받지 않습니다")
+    }
+
+    private fun paste(node: AccessibilityNodeInfo, text: String): Boolean = try {
+        val clipboard = service.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("갤럭시", text))
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val length = if (node.isShowingHintText) 0 else node.text?.length ?: 0
+        if (length > 0) {
+            val selection = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection)
+        }
+        node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    } catch (e: Exception) {
+        false
+    }
+
+    override suspend fun scroll(direction: Direction, element: Element?): ActionResult = withContext(Dispatchers.Default) {
+        val vertical = direction == Direction.UP || direction == Direction.DOWN
+        val chosen = (element?.node as? AndroidUiNode)?.info?.takeIf { refreshed(it) }
+        if (element != null && chosen == null) return@withContext ActionResult.fail(GONE)
+
+        val node = if (chosen != null) selfOrAncestor(chosen) { it.isScrollable } else findScrollable(activeRoot(), vertical)
+        if (node != null) {
+            val exact = when (direction) {
+                Direction.DOWN -> AccessibilityAction.ACTION_SCROLL_DOWN
+                Direction.UP -> AccessibilityAction.ACTION_SCROLL_UP
+                Direction.RIGHT -> AccessibilityAction.ACTION_SCROLL_RIGHT
+                Direction.LEFT -> AccessibilityAction.ACTION_SCROLL_LEFT
+            }
+            val general = if (direction == Direction.DOWN || direction == Direction.RIGHT) {
+                AccessibilityAction.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityAction.ACTION_SCROLL_BACKWARD
+            }
+            val offered = node.actionList
+            val action = when {
+                exact in offered -> exact
+                general in offered -> general
+                else -> null
+            }
+            if (action != null && node.performAction(action.id)) return@withContext ActionResult.OK
+        }
+        // 넘기기 명령을 받지 않으면 손가락으로 미는 동작을 한다. 끝에 닿아 있으면 화면은 그대로다.
+        val area = node?.let { boundsOf(it) } ?: fullScreen() ?: return@withContext ActionResult.fail("화면 크기를 알 수 없습니다")
+        if (swipe(area, direction)) ActionResult.OK else ActionResult.fail("넘기는 동작이 취소되었습니다")
+    }
+
+    override suspend fun press(key: Key): ActionResult = withContext(Dispatchers.Default) {
+        val ok = when (key) {
+            Key.BACK -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            Key.HOME -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            Key.RECENTS -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+            Key.NOTIFICATIONS -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            Key.ENTER -> {
+                val focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?: return@withContext ActionResult.fail("글자를 입력 중인 칸이 없습니다")
+                if (!focused.performAction(AccessibilityAction.ACTION_IME_ENTER.id)) {
+                    return@withContext ActionResult.fail("이 입력칸은 엔터를 받지 않습니다. 화면의 검색·전송 버튼을 누르세요")
+                }
+                true
+            }
+        }
+        if (ok) ActionResult.OK else ActionResult.fail("시스템이 동작을 받지 않았습니다")
+    }
+
+    override suspend fun openApp(app: AppEntry): ActionResult = try {
+        val intent = pm.getLaunchIntentForPackage(app.packageName)
+        if (intent == null) {
+            ActionResult.fail("실행 화면이 없는 앱입니다")
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            service.startActivity(intent)
+            ActionResult.OK
+        }
+    } catch (e: Exception) {
+        ActionResult.fail(e.javaClass.simpleName)
+    }
+
+    // ── 빠른 명령 ──────────────────────────────────────────────
+
+    override suspend fun setVolume(change: VolumeChange): ActionResult = try {
+        val audio = service.getSystemService(AudioManager::class.java)
+        val stream = AudioManager.STREAM_MUSIC
+        val ui = AudioManager.FLAG_SHOW_UI
+        when (change) {
+            VolumeChange.UP -> repeat(VOLUME_STEPS) { audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, ui) }
+            VolumeChange.DOWN -> repeat(VOLUME_STEPS) { audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, ui) }
+            VolumeChange.MUTE -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, ui)
+            VolumeChange.UNMUTE -> audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, ui)
+            VolumeChange.MAX -> audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), ui)
+        }
+        ActionResult.OK
+    } catch (e: Exception) {
+        ActionResult.fail(e.javaClass.simpleName)
+    }
+
+    override suspend fun setFlashlight(on: Boolean): ActionResult = try {
+        val camera = service.getSystemService(CameraManager::class.java)
+        val withFlash = camera.cameraIdList.filter {
+            camera.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+        val id = withFlash.firstOrNull {
+            camera.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: withFlash.firstOrNull()
+        if (id == null) {
+            ActionResult.fail("손전등이 없는 기기입니다")
+        } else {
+            camera.setTorchMode(id, on)
+            ActionResult.OK
+        }
+    } catch (e: Exception) {
+        ActionResult.fail(e.javaClass.simpleName)
+    }
+
+    override suspend fun setAlarm(hour: Int, minute: Int): ActionResult = startClock(
+        Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+    )
+
+    override suspend fun setTimer(seconds: Int): ActionResult = startClock(
+        Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+    )
+
+    private fun startClock(intent: Intent): ActionResult = try {
+        service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ActionResult.OK
+    } catch (e: Exception) {
+        ActionResult.fail(e.javaClass.simpleName)
+    }
+
+    // ── 내부 도구 ──────────────────────────────────────────────
+
+    /** 화면을 읽은 뒤 요소가 사라졌을 수 있으므로, 동작 직전에 요소를 새로 확인한다. */
+    private suspend fun onNode(element: Element, block: suspend (AccessibilityNodeInfo) -> ActionResult): ActionResult =
+        withContext(Dispatchers.Default) {
+            val node = (element.node as? AndroidUiNode)?.info ?: return@withContext ActionResult.fail("조작할 수 없는 요소입니다")
+            if (!refreshed(node)) return@withContext ActionResult.fail(GONE)
+            try {
+                block(node)
+            } catch (e: IllegalStateException) {
+                ActionResult.fail(GONE)
+            }
+        }
+
+    private fun refreshed(node: AccessibilityNodeInfo): Boolean = try {
+        node.refresh()
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun selfOrAncestor(node: AccessibilityNodeInfo, test: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        var current: AccessibilityNodeInfo? = node
+        repeat(MAX_ANCESTORS) {
+            val n = current ?: return null
+            if (test(n)) return n
+            current = try {
+                n.parent
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return null
+    }
+
+    /** 화면 전체를 넘길 때 쓸 스크롤 영역: 방향이 맞는 것 가운데 가장 넓은 것. */
+    private fun findScrollable(root: AccessibilityNodeInfo?, vertical: Boolean): AccessibilityNodeInfo? {
+        root ?: return null
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0L
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        var visited = 0
+        val rect = Rect()
+        while (stack.isNotEmpty() && visited < MAX_VISIT) {
+            val n = stack.removeLast()
+            visited++
+            if (n.isScrollable && n.isVisibleToUser && matchesAxis(n, vertical)) {
+                n.getBoundsInScreen(rect)
+                val area = rect.width().toLong() * rect.height()
+                if (area > bestArea) {
+                    best = n
+                    bestArea = area
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val child = try {
+                    n.getChild(i)
+                } catch (e: Exception) {
+                    null
+                }
+                if (child != null) stack.addLast(child)
+            }
+        }
+        return best
+    }
+
+    private fun matchesAxis(node: AccessibilityNodeInfo, vertical: Boolean): Boolean {
+        val actions = node.actionList
+        val hasVertical = AccessibilityAction.ACTION_SCROLL_DOWN in actions || AccessibilityAction.ACTION_SCROLL_UP in actions
+        val hasHorizontal = AccessibilityAction.ACTION_SCROLL_LEFT in actions || AccessibilityAction.ACTION_SCROLL_RIGHT in actions
+        if (hasVertical || hasHorizontal) return if (vertical) hasVertical else hasHorizontal
+        // 방향을 알려 주지 않는 영역은 이름으로 짐작한다.
+        val name = node.className?.toString().orEmpty()
+        val looksHorizontal = name.contains("ViewPager") || name.contains("HorizontalScrollView")
+        return vertical != looksHorizontal
+    }
+
+    private fun boundsOf(node: AccessibilityNodeInfo): Rect? {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val screen = fullScreen()
+        if (screen != null && !r.intersect(screen)) return null
+        return if (r.width() <= 0 || r.height() <= 0) null else r
+    }
+
+    private fun fullScreen(): Rect? = screenBounds()?.let { Rect(it.left, it.top, it.right, it.bottom) }
+
+    private suspend fun tapAt(x: Float, y: Float, millis: Long): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, millis)
+        return dispatch(GestureDescription.Builder().addStroke(stroke).build(), RectF(x, y, x, y))
+    }
+
+    /**
+     * [direction] 쪽의 내용이 보이도록 영역 안에서 민다. 손을 뗄 때 속도가 남으면 화면이 멋대로 더
+     * 굴러가므로, 끝에서 잠깐 멈췄다가 뗀다.
+     */
+    private suspend fun swipe(area: Rect, direction: Direction): Boolean {
+        val cx = area.exactCenterX()
+        val cy = area.exactCenterY()
+        val dx = area.width() * SWIPE_SPAN / 2
+        val dy = area.height() * SWIPE_SPAN / 2
+        val (from, to) = when (direction) {
+            Direction.DOWN -> (cx to cy + dy) to (cx to cy - dy)
+            Direction.UP -> (cx to cy - dy) to (cx to cy + dy)
+            Direction.RIGHT -> (cx + dx to cy) to (cx - dx to cy)
+            Direction.LEFT -> (cx - dx to cy) to (cx + dx to cy)
+        }
+        val move = Path().apply {
+            moveTo(from.first, from.second)
+            lineTo(to.first, to.second)
+        }
+        val hold = Path().apply { moveTo(to.first, to.second) }
+        val first = GestureDescription.StrokeDescription(move, 0, SWIPE_MS, true)
+        val second = first.continueStroke(hold, SWIPE_MS, SWIPE_HOLD_MS, false)
+        val gesture = GestureDescription.Builder().addStroke(first).addStroke(second).build()
+        val touched = RectF(
+            minOf(from.first, to.first), minOf(from.second, to.second),
+            maxOf(from.first, to.first), maxOf(from.second, to.second),
+        )
+        return dispatch(gesture, touched)
+    }
+
+    /** 손가락 동작을 보낸다. 떠 있는 버튼이 그 자리에 있으면 잠깐 터치가 통과하게 한다. */
+    private suspend fun dispatch(gesture: GestureDescription, touched: RectF): Boolean = withContext(Dispatchers.Main) {
+        service.overlay.withPassThrough(touched) {
+            suspendCancellableCoroutine { cont ->
+                val callback = object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }
+                val accepted = try {
+                    service.dispatchGesture(gesture, callback, null)
+                } catch (e: Exception) {
+                    false
+                }
+                if (!accepted && cont.isActive) cont.resume(false)
+            }
+        }
+    }
+
+    private companion object {
+        const val GONE = "화면이 바뀌어 그 요소가 사라졌습니다"
+        const val APPS_FRESH_MS = 5 * 60_000L
+        const val MAX_ANCESTORS = 5
+        const val MAX_VISIT = 4000
+        const val TAP_MS = 60L
+        const val LONG_PRESS_MS = 700L
+        const val SWIPE_MS = 350L
+        const val SWIPE_HOLD_MS = 150L
+        const val SWIPE_SPAN = 0.5f
+        const val VOLUME_STEPS = 2
+    }
+}

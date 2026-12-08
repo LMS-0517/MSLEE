@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="설정"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="Claude API 키" />
+
+        <TextView
+            android:id="@+id/keyStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/keyEdit"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="키 입력·변경" />
+
+            <Button
+                android:id="@+id/keyDelete"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="키 삭제" />
+        </LinearLayout>
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="모델" />
+
+        <RadioGroup
+            android:id="@+id/modelGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/modelOpus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Opus 5.5 — 가장 정확 (명령 1건 약 $0.05~0.15)" />
+
+            <RadioButton
+                android:id="@+id/modelSonnet"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sonnet 5.5 — 균형 (약 $0.03~0.08)" />
+
+            <RadioButton
+                android:id="@+id/modelHaiku"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Haiku 5.5 — 가장 빠르고 저렴 ($0.005 이하)" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="요금은 추정치입니다. 앱 열기·볼륨·알람 같은 빠른 명령은 요금이 들지 않습니다."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="마이크 여는 방식" />
+
+        <RadioGroup
+            android:id="@+id/micGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/micAuto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="자동 (권장)" />
+
+            <RadioButton
+                android:id="@+id/micDirect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="바로 듣기 — 화면이 바뀌지 않음" />
+
+            <RadioButton
+                android:id="@+id/micActivity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="듣기 화면 — 바로 듣기가 안 되는 폰용" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/micNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="동작" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchBubble"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="화면에 마이크 버튼 띄우기" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchSpeak"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="결과를 소리 내어 읽기" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchHidden"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="숨은 요소까지 읽기 (버튼이 안 보이는 앱에서만)" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:labelFor="@+id/maxSteps"
+            android:text="명령 1건의 최대 단계 수 (5~60)"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/maxSteps"
+            android:layout_width="120dp"
+            android:layout_height="wrap_content"
+            android:importantForAutofill="no"
+            android:inputType="number"
+            android:maxLength="2"
+            android:minHeight="48dp" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="조작하지 않을 앱" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="은행·증권·카드·결제·인증 앱은 이미 막혀 있습니다. 더 막고 싶은 앱의 이름을 한 줄에 하나씩 적어 주세요."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/extraBlocked"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:hint="예: 메모"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine"
+            android:minLines="2" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:labelFor="@+id/allowed"
+            android:text="잘못 막힌 앱이 있으면 여기에 이름을 적어 풀 수 있습니다. 금융 앱을 푸는 것은 권하지 않습니다."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/allowed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine"
+            android:minLines="2" />
+
+        <Button
+            android:id="@+id/save"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="저장" />
+
+        <TextView
+            android:id="@+id/version"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>
