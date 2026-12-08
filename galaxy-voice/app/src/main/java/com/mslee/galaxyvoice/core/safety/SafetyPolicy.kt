@@ -223,7 +223,7 @@ object YesNo {
     private const val VERB = "보내|전송해|진행해|진행시켜|실행해|눌러|결제해|구매해|주문해|삭제해|지워|걸어|전화해|올려|게시해|해|확인해"
     private const val ACT =
         "(?:$VERB)(?:줘|줘요|주세요|요|라|도돼|도돼요|도됩니다|도좋아|도좋아요|면돼|면돼요|면됩니다)?|" +
-            "전송|진행|실행|확인|하세요|부탁해|부탁해요|부탁합니다|부탁드립니다|send|sendit|goahead|doit|please|yesplease"
+            "전송|진행|실행|확인|보내기|전송하기|실행하기|하세요|부탁해|부탁해요|부탁합니다|부탁드립니다|send|sendit|goahead|doit|please|yesplease"
 
     /** 띄어쓰기와 문장부호를 뺀 답 전체가 [승낙의 말]* [어떻게]? [하라는 말]? [승낙의 말]* 꼴일 때만 예. */
     private val YES = Regex("^(?:$AGREE)*(?:(?:$HOW)?(?:$ACT))?(?:$AGREE)*$", RegexOption.IGNORE_CASE)
@@ -231,6 +231,12 @@ object YesNo {
 
     /** 승낙의 말은 짧다. 이보다 긴 답은 예로 보지 않는다. */
     private const val MAX_YES_LENGTH = 24
+
+    /** 거절·망설임의 말이 들어 있는지. 메아리 거르기에서 이런 말은 절대 떼어 내지 않는다. */
+    fun hasRefusal(text: String): Boolean {
+        val s = text.trim().lowercase()
+        return s.replace(SKIP, "") in NO_WHOLE || NO.containsMatchIn(s)
+    }
 
     fun parse(answer: String?): Boolean? {
         val s = answer?.trim()?.lowercase().orEmpty()

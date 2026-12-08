@@ -36,7 +36,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="말로 ‘응’ 또는 ‘아니’라고 하셔도 됩니다."
+        android:text="읽는 도중에도 말로 ‘실행’ 또는 ‘취소’라고 하시면 됩니다."
         android:textColor="@color/panel_sub"
         android:textSize="12sp" />
 

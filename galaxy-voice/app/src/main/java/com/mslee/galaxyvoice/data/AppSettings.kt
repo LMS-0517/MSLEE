@@ -62,6 +62,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("follow_up", true)
         set(value) = prefs.edit { putBoolean("follow_up", value) }
 
+    /** 앱이 말하는 도중에도 마이크를 열어, 사용자가 말하면 읽기를 멈추고 바로 듣는다. */
+    var bargeIn: Boolean
+        get() = prefs.getBoolean("barge_in", true)
+        set(value) = prefs.edit { putBoolean("barge_in", value) }
+
     var maxSteps: Int
         get() = prefs.getInt("max_steps", 25).coerceIn(MIN_STEPS, MAX_STEPS)
         set(value) = prefs.edit { putInt("max_steps", value.coerceIn(MIN_STEPS, MAX_STEPS)) }

@@ -3,6 +3,7 @@ package com.mslee.galaxyvoice.core.agent
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.Device
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
+import com.mslee.galaxyvoice.core.safety.Verdict
 import kotlinx.coroutines.CancellationException
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -55,8 +56,11 @@ class CommandRunner(
                 return finish(CommandRecord(rawCommand, CommandRecord.Kind.NONE, Status.DONE, "네, 말씀하세요."))
             }
             val apps = AppIndex(device.installedApps())
-            FastCommands.parse(command, apps, now())?.let { fast ->
-                return finish(runFast(command, fast))
+            when (val fast = FastCommands.parse(command, apps, now())) {
+                null -> Unit
+                // 화면에서 그 글자의 버튼을 딱 하나 찾았을 때만 바로 누른다. 못 찾으면 Claude가 화면을 보고 판단한다.
+                is FastCommand.TapLabel -> tapByLabel(command, fast.label)?.let { return finish(it) }
+                else -> return finish(runFast(command, fast))
             }
             val client = llm() ?: return finish(
                 CommandRecord(
@@ -122,11 +126,46 @@ class CommandRunner(
                 r.ok to if (r.ok) "${fast.describe()} 타이머를 시작했습니다." else "타이머를 시작하지 못했습니다. 시계 앱을 확인해 주세요."
             }
             FastCommand.Stop -> true to ""
+            is FastCommand.TapLabel -> false to "" // run()에서 따로 처리한다
         }
         return CommandRecord(
             command, CommandRecord.Kind.FAST, if (ok) Status.DONE else Status.ERROR, spoken,
             steps = 1, trace = listOf(TraceStep(fast.toString(), ok, spoken)),
         )
+    }
+
+    /**
+     * "전송 눌러"처럼 버튼 이름을 말한 명령. Claude를 부르지 않고 바로 누른다(요금 없음).
+     * 차단 앱·비밀번호 칸·보내기 같은 민감한 버튼은 Claude가 누를 때와 같은 검사를 거친다.
+     * @return 화면에서 그 버튼을 하나로 찾지 못했으면 null(Claude에게 넘긴다).
+     */
+    private suspend fun tapByLabel(command: String, label: String): CommandRecord? {
+        val screen = device.snapshot()
+        fun record(ok: Boolean, spoken: String, detail: String = spoken) = CommandRecord(
+            command, CommandRecord.Kind.FAST, if (ok) Status.DONE else Status.ERROR, spoken,
+            steps = 1, trace = listOf(TraceStep("버튼 누르기: $label", ok, detail)),
+        )
+        if (screen.blocked) return record(false, "이 앱은 안전을 위해 조작하지 않습니다.")
+        var target = screen.findByLabel(label) ?: return null
+        when (val verdict = policy.checkTap(target, screen, purpose = null)) {
+            is Verdict.Deny -> return record(false, "그 버튼은 안전을 위해 누르지 않습니다.", verdict.message)
+            is Verdict.Confirm -> {
+                if (!user.confirm(verdict.request)) return record(true, "누르지 않았습니다.")
+                // 답을 기다리는 동안 화면이 바뀌었으면, 승인받은 바로 그 버튼이 그대로 있을 때만 누른다.
+                val now = device.snapshot()
+                target = now.takeIf { it.packageName == screen.packageName }?.findSame(target)
+                    ?: return record(false, "답을 기다리는 동안 화면이 바뀌어 누르지 않았습니다.")
+            }
+            Verdict.Allow -> Unit
+        }
+        val name = target.label.take(20).ifEmpty { label }
+        user.status("\"$name\" 누르는 중")
+        val r = device.tap(target)
+        return if (r.ok) {
+            record(true, "눌렀습니다.", "\"${target.label.take(30)}\" 눌렀습니다.")
+        } else {
+            record(false, "‘$name’ 버튼을 누르지 못했습니다.", r.detail)
+        }
     }
 
     private companion object {
