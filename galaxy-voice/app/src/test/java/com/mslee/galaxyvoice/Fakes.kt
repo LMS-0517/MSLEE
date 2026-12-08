@@ -149,7 +149,16 @@ class FakePhone(
     }
 
     override suspend fun media(action: com.mslee.galaxyvoice.core.action.MediaAction) = act("media:${action.id}")
-    override fun audioPlaying(): Boolean? = playing
+    /** 앞으로 '소리 남'으로 답할 횟수. null이면 [playing] 값을 그대로 답한다(곡이 얼마 뒤 끝나는 것을 흉내 낸다). */
+    var soundPolls: Int? = null
+
+    override fun audioPlaying(): Boolean? {
+        val left = soundPolls ?: return playing
+        if (left > 0) soundPolls = left - 1
+        return left > 0
+    }
+
+    override suspend fun glide(direction: Direction, percent: Int) = act("glide:${direction.id}:$percent")
     override fun keyboardShowing(): Boolean = keyboard
 }
 

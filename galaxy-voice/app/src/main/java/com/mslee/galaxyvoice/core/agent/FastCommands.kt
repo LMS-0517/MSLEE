@@ -18,6 +18,9 @@ sealed interface FastCommand {
     /** 재생 중인 음악·영상 앱 제어("다음 곡", "음악 멈춰"). 화면과 상관없이 미디어 키로 보낸다. */
     data class Media(val action: MediaAction) : FastCommand
 
+    /** 자동 스크롤("자동 스크롤 해줘"). 멈추라고 할 때까지 몇 초마다 화면을 아래로 넘긴다. */
+    data object AutoScroll : FastCommand
+
     /** @param tomorrow 울리는 때가 내일인지(안내 문장용). 시계 앱에는 시·분만 넘긴다. */
     data class SetAlarm(val hour: Int, val minute: Int, val tomorrow: Boolean) : FastCommand {
         fun describe(): String {
@@ -59,6 +62,7 @@ object FastCommands {
         val tight = text.replace(" ", "")
 
         if (STOP.matches(tight)) return FastCommand.Stop
+        if (AUTO_SCROLL.matches(tight)) return FastCommand.AutoScroll
         if (MEDIA_NEXT.matches(tight)) return FastCommand.Media(MediaAction.NEXT)
         if (MEDIA_PREVIOUS.matches(tight)) return FastCommand.Media(MediaAction.PREVIOUS)
         if (MEDIA_PAUSE.matches(tight)) return FastCommand.Media(MediaAction.PAUSE)
@@ -233,6 +237,9 @@ object FastCommands {
             "수고했어|수고했어요|수고하셨습니다|잘했어|잘했어요|" +
             "종료|종료해|대화종료|대화끝|아니|아니야|아니요|아냐" +
             ")$P$",
+    )
+    private val AUTO_SCROLL = Regex(
+        "^(?:자동(?:으로)?|계속|알아서)(?:아래로|밑으로|천천히)?(?:스크롤|내려|넘겨|넘기기|내리기)(?:해|시작|시작해|켜|켜기)?$P$",
     )
     private const val SONG = "(?:곡|노래|음악|트랙)"
     private val MEDIA_NEXT = Regex(

@@ -2,6 +2,7 @@ package com.mslee.galaxyvoice.core.agent
 
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.Device
+import com.mslee.galaxyvoice.core.action.Direction
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
 import com.mslee.galaxyvoice.core.safety.Verdict
 import kotlinx.coroutines.CancellationException
@@ -44,6 +45,9 @@ class CommandRunner(
     private val now: () -> LocalDateTime = LocalDateTime::now,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val onRecord: (CommandRecord) -> Unit = {},
+    /** 명령이 끝난 뒤 뒤에서 돌 일(연속 재생·자동 스크롤)을 맡긴다. 맡을 수 없으면 false. */
+    private val startRoutine: (Routine) -> Boolean = { false },
+    private val scrollSeconds: () -> Int = { AutoScroll.DEFAULT_SECONDS },
 ) {
     /**
      * @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). Claude가 맡는 명령에만 쓰인다.
@@ -105,7 +109,7 @@ class CommandRunner(
                     "이 명령은 Claude가 필요한데 API 키가 아직 없습니다. 갤럭시 앱의 설정에서 키를 입력해 주세요.",
                 ),
             )
-            val agent = AgentLoop(client, device, user, policy, config(), nowMillis).also { loop = it }
+            val agent = AgentLoop(client, device, user, policy, config(), nowMillis, startRoutine, scrollSeconds).also { loop = it }
             val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso, soundWas)
             val shrugged = out.status == Status.DONE && out.spoken.trim().trim('.', ' ') == SystemPrompt.IGNORE
             // 버튼을 누르지 않고 이어 들은 말(이전 대화가 있는 말)만 조용히 넘긴다.
@@ -170,6 +174,15 @@ class CommandRunner(
                 val r = device.media(fast.action)
                 // 잘 됐으면 말하지 않는다(음악을 가리지 않게). 안 됐을 때만 이유를 말한다.
                 r.ok to if (r.ok) "" else r.detail.ifEmpty { "${fast.action.label}을(를) 하지 못했습니다." }
+            }
+            FastCommand.AutoScroll -> {
+                val screen = device.snapshot()
+                val routine = AutoScroll(device, screen.packageName, Direction.DOWN, scrollSeconds())
+                when {
+                    screen.blocked -> false to "이 앱은 안전을 위해 조작하지 않습니다."
+                    !startRoutine(routine) -> false to "지금은 자동 스크롤을 할 수 없습니다."
+                    else -> true to "자동 스크롤을 시작합니다. 그만, 더 빠르게, 더 느리게라고 말씀하시면 됩니다."
+                }
             }
             is FastCommand.SetAlarm -> {
                 val r = device.setAlarm(fast.hour, fast.minute)

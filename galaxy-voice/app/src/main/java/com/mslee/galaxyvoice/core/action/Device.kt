@@ -73,6 +73,12 @@ interface Device {
     suspend fun typeText(element: Element, text: String): ActionResult
     suspend fun scroll(direction: Direction, element: Element?): ActionResult
     suspend fun press(key: Key): ActionResult
+
+    /**
+     * 화면 한가운데를 손가락으로 천천히 밀어 [direction] 쪽 내용을 [percent]%만큼 보이게 한다.
+     * 화면 요소를 읽지 않으므로 읽을 수 없는 화면에서도 된다(자동 스크롤용).
+     */
+    suspend fun glide(direction: Direction, percent: Int): ActionResult = scroll(direction, null)
     suspend fun openApp(app: AppEntry): ActionResult
 
     suspend fun setVolume(change: VolumeChange): ActionResult

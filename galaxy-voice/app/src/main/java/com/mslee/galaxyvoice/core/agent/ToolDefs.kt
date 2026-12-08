@@ -15,6 +15,8 @@ object ToolDefs {
     const val ASK_USER = "ask_user"
     const val LOOK = "look"
     const val MEDIA = "media"
+    const val AUTOPLAY = "autoplay"
+    const val AUTOSCROLL = "autoscroll"
 
     private const val ELEMENT_ID = "가장 최근에 받은 화면에서 대상 요소의 번호."
     private const val PURPOSE =
@@ -95,6 +97,34 @@ object ToolDefs {
                     "play: 재생(이어서 재생). pause: 일시정지. next: 다음 곡. previous: 이전 곡.",
                     listOf("play", "pause", "next", "previous"),
                 ),
+            ),
+        ),
+        ToolSpec(
+            AUTOPLAY,
+            "연속 재생을 맡깁니다. 줄마다 재생 버튼이 있는 목록에서, 한 곡의 소리가 끝나면 앱이 알아서 다음 줄의 " +
+                "재생 버튼을 누르고 화면 끝에서는 아래로 넘깁니다. 당신의 답이 끝난 뒤 뒤에서 계속 돌며, 사용자가 " +
+                "'그만'이라고 하거나 다른 화면으로 가면 멈춥니다. 사용자가 '끝나면 다음 곡도 자동으로', '순서대로 계속 " +
+                "틀어 줘', '연속 재생'처럼 말하면 못 한다고 하지 말고 이 도구를 쓰세요. 이 도구가 첫 곡도 눌러 주므로 " +
+                "재생 버튼을 따로 tap하지 않습니다.",
+            listOf(
+                ParamSpec(
+                    "element_id", INTEGER,
+                    "처음 틀 곡의 재생 버튼 번호. [소리]가 이미 재생 중이면 지금 나오는 곡의 버튼 번호(그 곡이 끝난 뒤 다음 줄부터 이어 갑니다).",
+                ),
+                ParamSpec(
+                    "seconds_each", INTEGER,
+                    "한 곡을 몇 초 듣고 넘길지. 사용자가 시간을 말하지 않았으면 0(소리가 끝날 때까지).",
+                ),
+            ),
+        ),
+        ToolSpec(
+            AUTOSCROLL,
+            "자동 스크롤을 맡깁니다. 정한 간격마다 앱이 알아서 화면을 넘깁니다(글·웹소설·만화 읽기). 당신의 답이 끝난 뒤 " +
+                "뒤에서 계속 돌며, 사용자가 '그만', '더 빠르게', '더 느리게'라고 말해 조절합니다. 화면 내용을 읽지 않고 " +
+                "손가락 동작만 보내므로 화면이 검게 찍히거나 글이 안 읽히는 화면에서도 됩니다.",
+            listOf(
+                ParamSpec("direction", STRING, "보려는 내용이 있는 쪽. 세로로 읽는 화면은 down, 옆으로 넘기는 화면의 다음 쪽은 right.", listOf("down", "up", "left", "right")),
+                ParamSpec("seconds", INTEGER, "넘기는 간격(초). 사용자가 말하지 않았으면 0(기본값 사용)."),
             ),
         ),
         ToolSpec(
