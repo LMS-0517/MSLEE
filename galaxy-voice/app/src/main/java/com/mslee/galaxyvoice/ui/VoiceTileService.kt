@@ -1,5 +1,6 @@
 package com.mslee.galaxyvoice.ui
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -26,7 +27,9 @@ class VoiceTileService : TileService() {
         if (service.controller.busy) service.controller.stop() else service.controller.startFromShade()
     }
 
+    /** 안드로이드 14부터는 PendingIntent로만 열 수 있고, 그 전 버전에는 Intent 방식만 있다. */
     @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openSetup() {
         val intent = Intent(this, SetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {

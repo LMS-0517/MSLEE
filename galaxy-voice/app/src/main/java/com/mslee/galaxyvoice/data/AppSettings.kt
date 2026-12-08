@@ -1,6 +1,7 @@
 package com.mslee.galaxyvoice.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.agent.AgentConfig
 import com.mslee.galaxyvoice.core.safety.BlockedApps
@@ -21,62 +22,62 @@ class AppSettings(context: Context) {
 
     var model: String
         get() = prefs.getString("model", null)?.takeIf { it in ClaudeLlmClient.MODELS } ?: ClaudeLlmClient.MODEL_OPUS
-        set(value) = prefs.edit().putString("model", value).apply()
+        set(value) = prefs.edit { putString("model", value) }
 
     var micPath: MicPath
         get() = runCatching { MicPath.valueOf(prefs.getString("mic_path", null) ?: "AUTO") }.getOrDefault(MicPath.AUTO)
-        set(value) = prefs.edit().putString("mic_path", value.name).apply()
+        set(value) = prefs.edit { putString("mic_path", value.name) }
 
     /** 자동 모드에서 '바로 듣기'가 이 폰에서 안 된다고 확인됐는지. */
     var directMicFailed: Boolean
         get() = prefs.getBoolean("direct_mic_failed", false)
-        set(value) = prefs.edit().putBoolean("direct_mic_failed", value).apply()
+        set(value) = prefs.edit { putBoolean("direct_mic_failed", value) }
 
     /** '바로 듣기'로 아무 소리도 못 들은 횟수(연속). 마이크가 조용히 막힌 경우를 가려내는 데 쓴다. */
     var directSilentCount: Int
         get() = prefs.getInt("direct_silent", 0)
-        set(value) = prefs.edit().putInt("direct_silent", value).apply()
+        set(value) = prefs.edit { putInt("direct_silent", value) }
 
     /** 기본 음성 인식이 안 될 때 대신 성공한 인식 서비스(ComponentName 문자열). */
     var recognizer: String?
         get() = prefs.getString("recognizer", null)
-        set(value) = prefs.edit().putString("recognizer", value).apply()
+        set(value) = prefs.edit { putString("recognizer", value) }
 
     var showBubble: Boolean
         get() = prefs.getBoolean("show_bubble", true)
-        set(value) = prefs.edit().putBoolean("show_bubble", value).apply()
+        set(value) = prefs.edit { putBoolean("show_bubble", value) }
 
     /** 결과를 소리 내어 읽을지. 꺼도 화면 위 글자로는 보여 준다. */
     var speak: Boolean
         get() = prefs.getBoolean("speak", true)
-        set(value) = prefs.edit().putBoolean("speak", value).apply()
+        set(value) = prefs.edit { putBoolean("speak", value) }
 
     var maxSteps: Int
         get() = prefs.getInt("max_steps", 25).coerceIn(MIN_STEPS, MAX_STEPS)
-        set(value) = prefs.edit().putInt("max_steps", value.coerceIn(MIN_STEPS, MAX_STEPS)).apply()
+        set(value) = prefs.edit { putInt("max_steps", value.coerceIn(MIN_STEPS, MAX_STEPS)) }
 
     /** 사용자가 추가로 차단한 앱(앱 이름 또는 패키지 이름, 한 줄에 하나). */
     var extraBlocked: List<String>
         get() = lines("extra_blocked")
-        set(value) = prefs.edit().putString("extra_blocked", value.joinToString("\n")).apply()
+        set(value) = prefs.edit { putString("extra_blocked", value.joinToString("\n")) }
 
     /** 사용자가 차단에서 뺀 앱. */
     var allowed: List<String>
         get() = lines("allowed")
-        set(value) = prefs.edit().putString("allowed", value.joinToString("\n")).apply()
+        set(value) = prefs.edit { putString("allowed", value.joinToString("\n")) }
 
     /** 앱이 '접근성에 중요하지 않다'고 표시한 요소까지 읽을지(일부 앱에서 버튼이 안 보일 때 켠다). */
     var includeHidden: Boolean
         get() = prefs.getBoolean("include_hidden", false)
-        set(value) = prefs.edit().putBoolean("include_hidden", value).apply()
+        set(value) = prefs.edit { putBoolean("include_hidden", value) }
 
     var bubbleX: Int
         get() = prefs.getInt("bubble_x", -1)
-        set(value) = prefs.edit().putInt("bubble_x", value).apply()
+        set(value) = prefs.edit { putInt("bubble_x", value) }
 
     var bubbleY: Int
         get() = prefs.getInt("bubble_y", -1)
-        set(value) = prefs.edit().putInt("bubble_y", value).apply()
+        set(value) = prefs.edit { putInt("bubble_y", value) }
 
     fun blockedApps() = BlockedApps(extraBlocked, allowed, app.packageName)
 

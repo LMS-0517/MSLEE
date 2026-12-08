@@ -1,6 +1,7 @@
 package com.mslee.galaxyvoice.data
 
 import android.content.Context
+import androidx.core.content.edit
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -37,14 +38,14 @@ class SecureStore(context: Context) {
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val blob = cipher.iv + cipher.doFinal(key.trim().toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(KEY_API, Base64.encodeToString(blob, Base64.NO_WRAP)).apply()
+        prefs.edit { putString(KEY_API, Base64.encodeToString(blob, Base64.NO_WRAP)) }
         true
     } catch (e: Exception) {
         false
     }
 
     fun clearApiKey() {
-        prefs.edit().remove(KEY_API).apply()
+        prefs.edit { remove(KEY_API) }
     }
 
     /** 화면에 보여 줄 끝 4자리. 키 전체는 화면에 다시 보여 주지 않는다. */

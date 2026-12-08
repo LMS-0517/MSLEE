@@ -69,6 +69,10 @@ android {
     lint {
         abortOnError = false
         checkReleaseBuilds = false
+        // 한국어만 쓰는 개인용 앱이고 스토어에 올리지 않으므로, 번역용 문자열 분리와 스토어 정책 검사는 끈다.
+        disable += setOf("HardcodedText", "SetTextI18n", "BatteryLife", "ButtonStyle")
+        // 아이콘 폴더 이름에서 -v26을 떼라는 권고는 따르지 않는다(떼면 이 빌드 도구에서 아이콘을 못 찾는다).
+        disable += "ObsoleteSdkInt"
     }
 }
 
