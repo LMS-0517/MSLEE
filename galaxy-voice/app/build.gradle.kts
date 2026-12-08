@@ -33,8 +33,11 @@ android {
 
     buildTypes {
         release {
-            // 코드 축소를 끄면 Claude SDK가 쓰는 리플렉션이 그대로 동작한다. 개인용이라 용량보다 안정성을 택한다.
-            isMinifyEnabled = false
+            // Claude SDK가 50MB를 넘어서, 쓰지 않는 코드를 덜어 낸다(SDK가 자기 규칙을 함께 제공한다).
+            // 이름은 바꾸지 않는다(proguard-rules.pro): 오류 기록을 그대로 읽을 수 있어야 고치기 쉽다.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
