@@ -168,7 +168,7 @@ class AgentLoop(
 
     private suspend fun tap(call: ToolCall, long: Boolean): Step {
         if (screen.blocked) return fail(SafetyPolicy.BLOCKED_SCREEN)
-        val e = element(call) ?: return noElement(call)
+        var e = element(call) ?: return noElement(call)
         if (!e.masked && !e.node.isEnabled) return fail("[${e.id}]은 지금 비활성 상태라 누를 수 없습니다.")
         var confirmed = false
         when (val verdict = policy.checkTap(e, screen, call.string("purpose"), lastTyped)) {
@@ -177,6 +177,8 @@ class AgentLoop(
                 user.status("확인을 기다리는 중")
                 if (!user.confirm(verdict.request)) return ok(DECLINED)
                 confirmed = true
+                // 답을 기다리는 동안 화면이 바뀌었을 수 있다. 승인받은 바로 그 버튼이 그대로 있을 때만 누른다.
+                e = sameElementNow(e) ?: return fail(CHANGED)
             }
             Verdict.Allow -> Unit
         }
@@ -190,6 +192,20 @@ class AgentLoop(
         refresh()
         val what = if (long) "길게 눌렀습니다" else "눌렀습니다"
         return result(r, "[${e.id}] \"${e.label.take(30)}\"을(를) $what.", "[${e.id}]을(를) 누르지 못했습니다.", acted = true)
+    }
+
+    /**
+     * 화면을 새로 읽어, 앞서 본 [old]와 같은 요소(같은 앱, 같은 종류·글자·식별자)를 찾는다.
+     * 같은 번호에 있으면 그것을, 아니면 화면에 하나뿐일 때만 그것을 돌려준다. 화면은 새로 읽은 것으로 바뀐다.
+     */
+    private suspend fun sameElementNow(old: Element): Element? {
+        val previousApp = screen.packageName
+        screen = device.snapshot()
+        if (screen.blocked || screen.packageName != previousApp) return null
+        fun same(e: Element) =
+            e.role == old.role && e.label == old.label && e.node.viewId == old.node.viewId && e.masked == old.masked
+        screen.element(old.id)?.takeIf(::same)?.let { return it }
+        return screen.elements.filter(::same).singleOrNull()
     }
 
     private suspend fun typeText(call: ToolCall): Step {
@@ -276,6 +292,8 @@ class AgentLoop(
     private companion object {
         const val UNCHANGED =
             " 다만 동작 뒤에도 화면에 달라진 것이 없습니다. 눌리지 않았거나 더 넘길 내용이 없을 수 있으니, 같은 동작을 되풀이하지 말고 다른 방법을 쓰세요."
+        const val CHANGED =
+            "사용자가 승인했지만, 답을 기다리는 동안 화면이 바뀌어 누르지 않았습니다. 아래 [현재 화면]을 다시 보고 판단하세요. 같은 동작이 여전히 맞다면 다시 호출하세요(다시 확인받습니다)."
         const val DECLINED =
             "사용자가 거절해서 실행하지 않았습니다. 이 동작을 다시 시도하지 말고, 하지 않았다고 알리며 마무리하세요."
     }

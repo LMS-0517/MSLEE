@@ -140,6 +140,73 @@ class AgentLoopTest {
         assertFalse(result.content.contains("달라진 것이 없습니다"))
     }
 
+    /** 확인 질문에 "예"라고 답하되, 답하는 사이에 폰 화면을 [during]으로 바꿔 놓는 사용자. */
+    private fun approvingWhile(phone: FakePhone, during: String) = object : UserChannel {
+        override fun status(text: String) = Unit
+        override suspend fun ask(question: String): String? = null
+        override suspend fun confirm(request: ConfirmRequest): Boolean {
+            phone.current = during
+            return true
+        }
+    }
+
+    @Test
+    fun `승인을 기다리는 동안 그 버튼이 사라졌으면 승인받았어도 누르지 않는다`() = runTest {
+        val llm = FakeLlm(sendScript.dropLast(1) + say("화면이 바뀌어 보내지 못했습니다."))
+        val phone = phone()
+        // 답하는 사이에 대화방이 닫히고 대화 목록이 앞에 온 상황.
+        val out = AgentLoop(llm, phone, approvingWhile(phone, "chatList"), SafetyPolicy())
+            .run("카톡으로 김과장한테 10분 늦는다고 보내줘", AppIndex(TEST_APPS), "지금")
+
+        assertEquals(Status.DONE, out.status)
+        assertFalse(phone.actions.any { it.startsWith("tap:전송") })
+        assertEquals(3, phone.actions.size) // 열기, 대화방 들어가기, 입력까지만
+        val result = llm.toolResults.last().single()
+        assertTrue(result.isError)
+        assertTrue(result.content.contains("화면이 바뀌어 누르지 않았습니다"))
+        // 새 화면을 함께 보여 줘서 Claude가 다시 판단할 수 있게 한다.
+        assertTrue(result.content.contains("박대리"))
+    }
+
+    @Test
+    fun `승인을 기다리는 동안 다른 앱이 앞에 왔으면 누르지 않는다`() = runTest {
+        val llm = FakeLlm(sendScript.dropLast(1) + say("보내지 못했습니다."))
+        val phone = phone()
+        val out = AgentLoop(llm, phone, approvingWhile(phone, "home"), SafetyPolicy())
+            .run("카톡으로 김과장한테 10분 늦는다고 보내줘", AppIndex(TEST_APPS), "지금")
+
+        assertEquals(Status.DONE, out.status)
+        assertFalse(phone.actions.any { it.startsWith("tap:전송") })
+        assertTrue(llm.toolResults.last().single().isError)
+    }
+
+    @Test
+    fun `승인을 기다리는 동안 번호만 밀렸으면 같은 버튼을 찾아 누른다`() = runTest {
+        // 새 메시지가 와서 화면 요소의 번호가 하나씩 밀린 대화방.
+        val shifted = screenOf(
+            "com.kakao.talk", "카카오톡",
+            label("김과장"), label("어디쯤이세요?"),
+            input(hint = "메시지 입력", id = "com.kakao.talk:id/message_edit_text"),
+            button(desc = "전송"),
+        )
+        assertTrue(id(shifted, "전송") != id(chatRoom, "전송"))
+        val llm = FakeLlm(sendScript)
+        val phone = FakePhone(screens + ("shifted" to shifted), "home", TEST_APPS) { action ->
+            when {
+                action == "open:com.kakao.talk" -> "chatList"
+                action.startsWith("tap:김과장") -> "chatRoom"
+                action == "tap:전송" -> "sent"
+                else -> null
+            }
+        }
+        val out = AgentLoop(llm, phone, approvingWhile(phone, "shifted"), SafetyPolicy())
+            .run("카톡으로 김과장한테 10분 늦는다고 보내줘", AppIndex(TEST_APPS), "지금")
+
+        assertEquals(Status.DONE, out.status)
+        assertEquals("tap:전송", phone.actions.last())
+        assertFalse(llm.toolResults.last().single().isError)
+    }
+
     @Test
     fun `눌러도 화면이 그대로면 그 사실을 알려 준다`() = runTest {
         val llm = FakeLlm(

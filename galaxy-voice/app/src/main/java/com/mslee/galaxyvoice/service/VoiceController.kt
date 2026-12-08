@@ -2,15 +2,19 @@ package com.mslee.galaxyvoice.service
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.agent.CommandRecord
 import com.mslee.galaxyvoice.core.agent.CommandRunner
 import com.mslee.galaxyvoice.core.agent.Exchange
 import com.mslee.galaxyvoice.core.agent.FastCommands
 import com.mslee.galaxyvoice.core.agent.LlmClient
+import com.mslee.galaxyvoice.core.agent.Status
 import com.mslee.galaxyvoice.core.agent.UserChannel
 import com.mslee.galaxyvoice.core.safety.ConfirmRequest
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
@@ -28,7 +32,9 @@ import com.mslee.galaxyvoice.voice.SpeechInput
 import com.mslee.galaxyvoice.voice.SpeechInput.Reason
 import com.mslee.galaxyvoice.voice.SpeechInput.Result
 import com.mslee.galaxyvoice.voice.SpeechOutput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +44,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,7 +58,11 @@ class VoiceController(
     private val service: VoiceAccessibilityService,
     private val settings: AppSettings,
 ) : UserChannel {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // 예상하지 못한 오류가 접근성 서비스 전체를 죽이지 않게 마지막에 받아 둔다.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "처리하지 못한 오류", e) },
+    )
     private val secure = SecureStore(service)
     private val log = CommandLog(service)
     private val speechIn = SpeechInput(service, settings)
@@ -63,7 +74,8 @@ class VoiceController(
     private var command = ""
     private var llm: Triple<String, String, ClaudeLlmClient>? = null
 
-    val busy: Boolean get() = job?.isActive == true
+    /** 멈추라고 한 뒤 화면을 정리하는 동안에도 '일하는 중'으로 본다(연달아 두 번 눌러도 다시 듣기 시작하지 않게). */
+    val busy: Boolean get() = job?.isCompleted == false
 
     // ── 바깥에서 부르는 것 ─────────────────────────────────────
 
@@ -98,9 +110,21 @@ class VoiceController(
     private fun start(block: suspend () -> Unit) {
         val previous = job
         job = scope.launch {
-            previous?.cancelAndJoin() // 앞의 일이 화면 정리까지 끝낸 뒤에 시작한다
+            // 앞의 일이 화면 정리까지 끝낸 뒤에 시작한다. 기다리는 동안 이 일이 취소되어도 끝까지 기다려야
+            // 그다음 일이 앞의 일의 정리와 겹치지 않는다.
+            withContext(NonCancellable) { previous?.cancelAndJoin() }
+            ensureActive()
             try {
                 block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "명령 처리 중 오류", e)
+                recordCrash(e)
+                withContext(NonCancellable) {
+                    overlay.showStatus("문제가 생겼습니다", "갤럭시 앱의 최근 명령에서 기록을 공유해 주세요")
+                    delay(2500)
+                }
             } finally {
                 command = ""
                 overlay.hideConfirm()
@@ -113,14 +137,14 @@ class VoiceController(
     // ── 대화 한 번(명령 한 건 또는 이어지는 여러 건) ─────────────
 
     private suspend fun session(typed: String?) {
+        if (locked()) {
+            // 잠금 화면에서는 화면을 읽지도 조작하지도 않는다.
+            say("잠금을 푼 뒤에 다시 불러 주세요.")
+            return
+        }
         var text = if (typed != null) {
             overlay.setBubbleState(BubbleState.WORKING)
             overlay.showStatus("준비하는 중", typed)
-            // 이 앱의 화면은 조작 대상이 아니므로, 먼저 홈으로 나가 조작할 화면을 만든다.
-            if (device.foregroundIsOwnApp()) {
-                device.press(Key.HOME)
-                device.awaitSettle(long = true)
-            }
             typed
         } else {
             when (val heard = listen("말씀하세요", probe = true)) {
@@ -132,6 +156,7 @@ class VoiceController(
             }
         }
         val history = ArrayDeque<Exchange>()
+        var turns = 0
         while (true) {
             if (typed == null && FastCommands.isClosing(text)) {
                 overlay.showStatus("갤럭시", "네, 여기까지 하겠습니다")
@@ -141,11 +166,24 @@ class VoiceController(
             command = text
             overlay.setBubbleState(BubbleState.WORKING)
             overlay.showStatus("처리하는 중", text)
+            // 이 앱의 화면은 조작 대상이 아니므로, 먼저 홈으로 나가 조작할 화면을 만든다.
+            if (device.foregroundIsOwnApp()) {
+                device.press(Key.HOME)
+                device.awaitSettle(long = true)
+            }
             val record = newRunner().run(text, history.toList())
             if (record.spoken.isBlank()) delay(300) else say(record.spoken)
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
             if (typed != null || !settings.followUp) return
+            // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
+            if (record.status == Status.ERROR) return
+            if (++turns >= MAX_TURNS) {
+                overlay.showStatus("갤럭시", "대화가 길어져 여기서 마칩니다. 더 시키려면 버튼을 눌러 주세요")
+                delay(2000)
+                return
+            }
+            if (locked()) return
             history.addLast(Exchange(record.command, record.spoken))
             while (history.size > HISTORY_TURNS) history.removeFirst()
             command = ""
@@ -155,6 +193,12 @@ class VoiceController(
         }
     }
 
+    private fun locked(): Boolean = try {
+        service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+    } catch (e: Exception) {
+        false
+    }
+
     private fun newRunner() = CommandRunner(
         device = device,
         user = this,
@@ -162,11 +206,34 @@ class VoiceController(
         llm = ::llmClient,
         config = settings::agentConfig,
         onRecord = { record ->
-            val entry = LogEntry(record, settings.model)
-            scope.launch(Dispatchers.IO) { log.add(entry) }
+            save(LogEntry(record, settings.model))
             device.warmUp()
         },
     )
+
+    /** 기록은 부가 기능이다. 저장 공간이 없어 쓰지 못해도 명령 처리에는 영향을 주지 않는다. */
+    private fun save(entry: LogEntry) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                log.add(entry)
+            } catch (e: Exception) {
+                Log.w(TAG, "기록을 저장하지 못함", e)
+            }
+        }
+    }
+
+    /** 예상하지 못한 오류는 원인을 찾을 수 있게 기록에 남긴다(사용자가 공유해 줄 수 있다). */
+    private fun recordCrash(e: Exception) {
+        val record = CommandRecord(
+            command = command.ifBlank { "(명령 없음)" },
+            kind = CommandRecord.Kind.NONE,
+            status = Status.ERROR,
+            spoken = "",
+            startedAtMillis = System.currentTimeMillis(),
+            error = e.stackTraceToString().take(CRASH_TEXT),
+        )
+        save(LogEntry(record, settings.model))
+    }
 
     private fun llmClient(): LlmClient? {
         val key = secure.apiKey() ?: return null
@@ -214,7 +281,9 @@ class VoiceController(
         }
         overlay.setBubbleState(BubbleState.LISTENING)
         overlay.showStatus(title, hint)
-        val onPartial = { text: String -> overlay.showStatus(title, text) }
+        // 듣기가 끝난 뒤 늦게 도착한 중간 결과가 닫힌 상태창을 다시 띄우지 않게 한다.
+        var live = true
+        val onPartial = { text: String -> if (live) overlay.showStatus(title, text) }
         try {
             val path = settings.micPath
             if (path == MicPath.ACTIVITY || (path == MicPath.AUTO && settings.directMicFailed)) {
@@ -222,7 +291,8 @@ class VoiceController(
             }
             val direct = speechIn.listen(onPartial)
             if (direct is Result.Heard) {
-                settings.directSilentCount = 0
+                if (settings.directSilentCount != 0) settings.directSilentCount = 0
+                if (settings.directFailEvidence != 0) settings.directFailEvidence = 0
                 return direct
             }
             if (path == MicPath.DIRECT || !probe) return direct
@@ -239,12 +309,17 @@ class VoiceController(
             overlay.showStatus(title, "다시 한 번 말씀해 주세요…")
             val viaActivity = listenViaActivity(onPartial)
             if (viaActivity is Result.Heard) {
-                settings.directMicFailed = true // 이 폰은 듣기 화면으로만 들린다
+                // 말을 늦게 시작했거나 인식기가 한 번 삐끗한 것일 수 있으니, 같은 일이 거듭될 때만
+                // '이 폰은 듣기 화면으로만 들린다'고 정한다.
+                val evidence = settings.directFailEvidence + 1
+                settings.directFailEvidence = evidence
+                if (evidence >= FAIL_EVIDENCE) settings.directMicFailed = true
             } else if (failure.reason == Reason.NO_SPEECH) {
                 settings.directSilentCount = 0 // 둘 다 조용했으면 그냥 말을 안 한 것
             }
             return viaActivity
         } finally {
+            live = false
             overlay.setBubbleState(BubbleState.WORKING)
         }
     }
@@ -338,6 +413,7 @@ class VoiceController(
             if (direct is Result.Heard) {
                 settings.directMicFailed = false
                 settings.directSilentCount = 0
+                settings.directFailEvidence = 0
                 report.append("→ 다른 앱 위에서도 바로 들립니다. 듣기 화면은 필요 없습니다.\n")
             } else {
                 val second = "마이크 시험 2/2"
@@ -409,7 +485,15 @@ class VoiceController(
     }
 
     private companion object {
+        const val TAG = "GalaxyVoice"
         const val SILENT_TRIES = 2
+
+        /** '바로 듣기 실패 → 듣기 화면 성공'이 이만큼 거듭되면 듣기 화면 방식으로 굳힌다. */
+        const val FAIL_EVIDENCE = 2
+
+        /** 한 번 부른 뒤 버튼 없이 이어서 시킬 수 있는 명령 수. 주변 소리에 끝없이 반응하지 않게 한다. */
+        const val MAX_TURNS = 10
+        const val CRASH_TEXT = 4000
 
         /** 이어지는 대화에서 Claude에게 함께 알려 주는 앞선 대화의 수. */
         const val HISTORY_TURNS = 3

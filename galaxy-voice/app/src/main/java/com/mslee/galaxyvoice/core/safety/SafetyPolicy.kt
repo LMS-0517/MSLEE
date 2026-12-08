@@ -60,7 +60,8 @@ class SafetyPolicy(val blockedApps: BlockedApps = BlockedApps()) {
     fun checkEnter(screen: ScreenSnapshot, fieldLabel: String?, typed: String?): Verdict {
         if (screen.blocked) return Verdict.Deny(BLOCKED_SCREEN)
         if (fieldLabel != null && SEARCH_FIELD.containsMatchIn(fieldLabel)) return Verdict.Allow
-        val shown = typed?.let { "\"${it.take(60)}\"" } ?: "입력칸의 내용"
+        val content = typed?.takeIf { it.isNotBlank() } ?: filledInputs(screen).singleOrNull()?.value
+        val shown = content?.let { "\"${it.take(60)}\"" } ?: "입력칸의 내용"
         return Verdict.Confirm(
             ConfirmRequest(
                 category = Category.SEND,
@@ -104,15 +105,37 @@ class SafetyPolicy(val blockedApps: BlockedApps = BlockedApps()) {
     ): ConfirmRequest {
         val what = purpose?.trim()?.takeIf { it.isNotEmpty() }
         val button = label.ifEmpty { "이름 없는 버튼" }
+        val sending = category == Category.SEND || category == Category.POST
+        // 이번 명령에서 입력한 글이 없으면(대화를 이어 가며 앞선 명령에서 써 둔 경우) 화면의 입력칸에 실제로 들어 있는 글을 보여 준다.
+        val filled = if (typed.isNullOrBlank() && sending) filledInputs(screen) else emptyList()
+        val content = typed?.takeIf { it.isNotBlank() } ?: filled.singleOrNull()?.value
         val detail = buildString {
             append("앱: ").append(screen.appLabel).append('\n')
             append("누를 버튼: \"").append(button.take(40)).append("\"")
-            if (!typed.isNullOrBlank()) append("\n입력한 내용: \"").append(typed.take(120)).append('"')
+            if (content != null) {
+                append("\n입력한 내용: \"").append(content.take(120)).append('"')
+            } else {
+                for (field in filled.take(3)) {
+                    append('\n').append(field.label.take(20).ifEmpty { "입력칸" }).append(": \"")
+                    append(field.value.orEmpty().take(60)).append('"')
+                }
+            }
         }
         val title = what ?: "\"${button.take(20)}\" 버튼을 누를까요?"
-        val spoken = if (what != null) "$what. 진행할까요?" else "${screen.appLabel}에서 ${button.take(20)} 버튼을 누를까요?"
+        // 말로 승인할 때는 화면을 보지 않을 수 있다. 보낼 내용이 질문에 빠져 있으면 함께 읽어 준다.
+        val unsaid = content?.trim()?.takeIf { sending && it.isNotEmpty() && (what == null || !what.contains(it)) }?.take(SPOKEN_CONTENT)
+        val spoken = when {
+            what != null && unsaid != null -> "$what. 내용은 \"$unsaid\"입니다. 진행할까요?"
+            what != null -> "$what. 진행할까요?"
+            unsaid != null -> "${screen.appLabel}에서 \"$unsaid\" 내용으로 ${button.take(20)} 버튼을 누를까요?"
+            else -> "${screen.appLabel}에서 ${button.take(20)} 버튼을 누를까요?"
+        }
         return ConfirmRequest(category, title, detail, spoken)
     }
+
+    /** 화면의 입력칸 가운데 글이 들어 있는 것(비밀번호 칸 제외). */
+    private fun filledInputs(screen: ScreenSnapshot): List<Element> =
+        screen.elements.filter { it.role == Role.INPUT && !it.masked && !it.value.isNullOrBlank() }
 
     companion object {
         const val BLOCKED_SCREEN =
@@ -121,6 +144,9 @@ class SafetyPolicy(val blockedApps: BlockedApps = BlockedApps()) {
         const val PASSWORD_FIELD = "비밀번호 칸은 가려져 있으며 누르거나 입력할 수 없습니다. 사용자가 직접 입력하도록 안내하세요."
 
         private const val SHORT_LABEL = 20
+
+        /** 확인 질문에서 소리 내어 읽어 주는 내용의 최대 길이. */
+        private const val SPOKEN_CONTENT = 80
         private const val BUTTON_LABEL = 40
         private const val DIALOG_MAX_ELEMENTS = 15
 
@@ -175,25 +201,44 @@ class SafetyPolicy(val blockedApps: BlockedApps = BlockedApps()) {
     }
 }
 
-/** 확인 질문에 대한 한국어 음성 답을 예/아니오로 해석한다. 알 수 없으면 null. */
+/**
+ * 확인 질문에 대한 음성 답을 예/아니오로 해석한다. 알 수 없으면 null(다시 묻거나 화면 버튼을 기다린다).
+ *
+ * 되돌릴 수 없는 동작의 마지막 관문이므로 '예'는 좁게 잡는다. 답 전체가 짧은 승낙의 말일 때만 예로 보고,
+ * "보내면 안 되는데"나 "누구한테 보내는 거야"처럼 승낙의 낱말이 섞여 있을 뿐인 문장은 예로 보지 않는다.
+ */
 object YesNo {
+    /** 하나라도 들어 있으면 거절로 본다. 망설임("잠깐", "아직")도 하지 않는 쪽으로 처리한다. */
     private val NO = Regex(
-        "아니|아냐|안\\s?(돼|해|할|보내|눌러|됩)|지\\s?마|취소|그만|멈춰|말고|말아|싫|됐어|노노|\\b(no|nope|cancel|stop)\\b",
+        "아니|아냐|않|못|(?<![가-힣])안\\s?[가-힣]|지\\s?(마|말)|말고|말아|취소|그만|멈춰|멈추|중지|스톱|보류|" +
+            "싫|됐어|됐습니다|노노|잠깐|잠시|기다려|아직|나중|다음에|\\b(no|nope|not|don't|dont|cancel|stop|wait)\\b",
         RegexOption.IGNORE_CASE,
     )
-    private val YES_FIRST_WORD = setOf(
-        "응", "응응", "어", "어어", "네", "네네", "예", "예예", "넵", "넹", "그래", "그래요", "맞아", "맞아요",
-        "좋아", "좋아요", "오케이", "오키", "ㅇㅇ", "해", "해요", "콜", "ok", "okay", "yes", "yeah", "sure",
-    )
-    private val YES = Regex("보내|진행|실행|해\\s?줘|해\\s?주세요|하세요|눌러|확인|맞습니다|그렇게|부탁")
-    private val TRIM = Regex("[\\s,.!?~]+")
+    private val NO_WHOLE = setOf("노", "놉", "안", "ㄴㄴ")
+
+    private const val AGREE =
+        "응|엉|웅|어|네|예|넵|넹|그래|그래요|그럼|그럼요|맞아|맞아요|맞습니다|" +
+            "좋아|좋아요|좋습니다|오케이|오키|ㅇㅇ|콜|물론|물론이지|당연하지|알겠어|알았어|ok|okay|yes|yeah|yep|sure"
+    private const val HOW = "그렇게|그대로|바로|지금|얼른|빨리|어서|그냥"
+    private const val VERB = "보내|전송해|진행해|진행시켜|실행해|눌러|결제해|구매해|주문해|삭제해|지워|걸어|전화해|올려|게시해|해|확인해"
+    private const val ACT =
+        "(?:$VERB)(?:줘|줘요|주세요|요|라|도돼|도돼요|도됩니다|도좋아|도좋아요|면돼|면돼요|면됩니다)?|" +
+            "전송|진행|실행|확인|하세요|부탁해|부탁해요|부탁합니다|부탁드립니다|send|sendit|goahead|doit|please|yesplease"
+
+    /** 띄어쓰기와 문장부호를 뺀 답 전체가 [승낙의 말]* [어떻게]? [하라는 말]? [승낙의 말]* 꼴일 때만 예. */
+    private val YES = Regex("^(?:$AGREE)*(?:(?:$HOW)?(?:$ACT))?(?:$AGREE)*$", RegexOption.IGNORE_CASE)
+    private val SKIP = Regex("[\\s,.!?~…·]+")
+
+    /** 승낙의 말은 짧다. 이보다 긴 답은 예로 보지 않는다. */
+    private const val MAX_YES_LENGTH = 24
 
     fun parse(answer: String?): Boolean? {
-        val s = answer?.trim().orEmpty()
+        val s = answer?.trim()?.lowercase().orEmpty()
         if (s.isEmpty()) return null
-        if (NO.containsMatchIn(s)) return false
-        val first = s.split(TRIM).firstOrNull { it.isNotEmpty() }?.lowercase()
-        if (first in YES_FIRST_WORD || YES.containsMatchIn(s)) return true
-        return null
+        val tight = s.replace(SKIP, "")
+        if (tight.isEmpty()) return null
+        if (tight.length > MAX_YES_LENGTH) return if (NO.containsMatchIn(s)) false else null
+        if (tight in NO_WHOLE || NO.containsMatchIn(s)) return false
+        return if (YES.matches(tight)) true else null
     }
 }

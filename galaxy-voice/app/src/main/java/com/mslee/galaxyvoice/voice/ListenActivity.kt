@@ -33,10 +33,10 @@ object ListenBroker {
         if (active === activity) active = null
     }
 
-    /** 듣기를 그만두고 화면을 닫는다. */
+    /** 듣기를 그만두고 화면을 닫는다. 화면이 완전히 닫히기를 기다리지 않고 마이크부터 끊는다. */
     fun cancel() {
         pending = null
-        active?.finish()
+        active?.abort()
     }
 }
 
@@ -82,6 +82,12 @@ class ListenActivity : Activity() {
         request?.result?.complete(SpeechInput.Result.Failed(SpeechInput.Reason.ERROR, via = "듣기 화면이 닫힘"))
         ListenBroker.detach(this)
         super.onDestroy()
+    }
+
+    /** 서비스 쪽에서 듣기를 그만둘 때. */
+    fun abort() {
+        job?.cancel()
+        close()
     }
 
     private fun close() {
