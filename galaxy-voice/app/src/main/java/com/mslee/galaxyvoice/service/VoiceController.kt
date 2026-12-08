@@ -165,6 +165,8 @@ class VoiceController(
             return
         }
         corrections = Corrections(settings.dictionary)
+        // 부르기 전에 음악이 나오고 있었는지(듣는 동안에는 음악 앱이 잠깐 멈춘다).
+        var musicBefore = device.audioPlaying() == true
         var alternatives: List<String> = emptyList()
         var text = if (typed != null) {
             overlay.setBubbleState(BubbleState.WORKING)
@@ -196,13 +198,27 @@ class VoiceController(
                 device.press(Key.HOME)
                 device.awaitSettle(long = true)
             }
-            val record = newRunner().run(text, history.toList(), alternatives)
+            val record = newRunner().run(text, history.toList(), alternatives, soundWas = musicBefore)
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
             // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
+            if (record.ignored) {
+                // 비서에게 한 말이 아니었다(혼잣말·주변 소리). 대꾸하지 않고 조용히 마친다.
+                overlay.showStatus("갤럭시", "저에게 하신 말씀이 아닌 것 같아 듣기를 마칩니다")
+                delay(1200)
+                return
+            }
             val continuing = typed == null && settings.followUp && record.status != Status.ERROR
-            if (!continuing || ++turns >= MAX_TURNS || locked()) {
+            // 음악·영상이 나오는 중에 계속 들으면 그동안 소리가 멈춘다. 그때는 결과만 알리고 마친다.
+            val nowPlaying = continuing && playing(musicBefore)
+            val music = nowPlaying && !settings.followUpOverMusic
+            musicBefore = nowPlaying
+            if (!continuing || music || ++turns >= MAX_TURNS || locked()) {
                 if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+                if (music) {
+                    overlay.showStatus("갤럭시", "음악이 나오는 동안은 듣기를 마칩니다. 더 시키려면 버튼을 눌러 주세요")
+                    delay(1500)
+                }
                 if (continuing && turns >= MAX_TURNS) {
                     overlay.showStatus("갤럭시", "대화가 길어져 여기서 마칩니다. 더 시키려면 버튼을 눌러 주세요")
                     delay(2000)
@@ -217,6 +233,7 @@ class VoiceController(
             // 조용하면(더 시킬 일이 없으면) 한 번 더 들어 보고 끝낸다.
             val nextTitle = "이어서 말씀하세요"
             val nextHint = "듣는 중… 끝내려면 ‘그만’"
+            val keyboardBefore = device.keyboardShowing()
             var next = if (record.spoken.isBlank()) {
                 delay(300)
                 listen(nextTitle, hint = nextHint, tone = true)
@@ -230,6 +247,13 @@ class VoiceController(
                 next = listen(nextTitle, hint = nextHint)
             }
             val heard = next as? Result.Heard ?: return
+            if (!keyboardBefore && device.keyboardShowing()) {
+                // 듣는 사이에 사용자가 직접 글자를 치기 시작했다. 들린 말은 명령이 아닐 가능성이 크니 버리고 마친다.
+                note("이어 듣기: 키보드가 올라와 들은 말을 버림 \"${heard.text}\"")
+                overlay.showStatus("갤럭시", "직접 입력 중이셔서 듣기를 마칩니다")
+                delay(1200)
+                return
+            }
             val polished = polish(heard, nextTitle)
             text = polished.text
             alternatives = polished.alternatives
@@ -275,6 +299,17 @@ class VoiceController(
                 (if (alternatives.isEmpty()) "" else " / 다른 후보: " + alternatives.joinToString(" / ") { "\"$it\"" }),
         )
         return heard.copy(text = text, alternatives = alternatives)
+    }
+
+    /** 지금 음악·영상 소리가 나고 있는지. 듣느라 잠깐 멈췄던 음악이 다시 나올 시간을 조금 준다. */
+    private suspend fun playing(wasPlaying: Boolean): Boolean {
+        if (device.audioPlaying() == true) return true
+        if (!wasPlaying) return false
+        repeat(MUSIC_RESUME_CHECKS) {
+            delay(MUSIC_RESUME_GAP_MS)
+            if (device.audioPlaying() == true) return true
+        }
+        return false
     }
 
     /** 인식기 힌트를 새로 만든다. 안드로이드 13 미만은 힌트를 받지 않으므로 화면을 읽지 않는다. */
@@ -750,6 +785,8 @@ class VoiceController(
         const val SCREEN_TEST_LINES = 25
 
         /** 말이 끊긴 것 같을 때 뒷말을 붙여 듣는 최대 횟수. */
+        const val MUSIC_RESUME_CHECKS = 4
+        const val MUSIC_RESUME_GAP_MS = 200L
         const val MAX_APPENDS = 3
         const val MAX_ALTERNATIVES = 4
         const val HINT_SCREEN_MS = 700L
@@ -757,7 +794,10 @@ class VoiceController(
         const val HINT_SCREEN_LABELS = 40
         const val TONE_VOLUME = 60
         const val TONE_MS = 120
-        val COMMAND_HINTS = listOf("열어", "눌러", "보내", "카톡", "문자", "전화", "검색", "뒤로", "홈", "그만", "갤럭시")
+        val COMMAND_HINTS = listOf(
+            "열어", "눌러", "보내", "카톡", "문자", "전화", "검색", "뒤로", "홈", "그만", "갤럭시",
+            "다음 곡", "이전 곡", "재생", "일시정지", "음악", "노래",
+        )
         val CONFIRM_HINTS = listOf("실행", "취소", "응", "아니", "네", "아니요", "보내", "그만")
     }
 }

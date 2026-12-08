@@ -326,6 +326,12 @@
             android:text="이어 듣기 (끝나면 버튼 없이 계속 말하기. 조용하면 끝)" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchFollowMusic"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="음악이 나올 때도 이어 듣기 (듣는 동안 음악이 멈춥니다. 꺼 두면 음악 중에는 명령 한 건만 하고 마칩니다)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchBargeIn"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -336,6 +342,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="숨은 요소까지 읽기 (버튼이 안 보이는 앱에서만)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchPhotos"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="화면 사진으로 확인하기 (아이콘만 있는 버튼, 재생·정지처럼 글자로 안 보이는 상태를 Claude가 사진으로 봅니다. 은행·인증 앱은 찍지 않습니다)" />
 
         <TextView
             android:layout_width="match_parent"

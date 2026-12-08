@@ -179,7 +179,9 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchSpeak.isChecked = settings.speak
         binding.switchFollowUp.isChecked = settings.followUp
         binding.switchBargeIn.isChecked = settings.bargeIn
+        binding.switchFollowMusic.isChecked = settings.followUpOverMusic
         binding.switchHidden.isChecked = settings.includeHidden
+        binding.switchPhotos.isChecked = settings.screenPhotos
         binding.maxSteps.setText(settings.maxSteps.toString())
         binding.extraBlocked.setText(settings.extraBlocked.joinToString("\n"))
         binding.allowed.setText(settings.allowed.joinToString("\n"))
@@ -216,7 +218,9 @@ class SettingsActivity : AppCompatActivity() {
         settings.speak = binding.switchSpeak.isChecked
         settings.followUp = binding.switchFollowUp.isChecked
         settings.bargeIn = binding.switchBargeIn.isChecked
+        settings.followUpOverMusic = binding.switchFollowMusic.isChecked
         settings.includeHidden = binding.switchHidden.isChecked
+        settings.screenPhotos = binding.switchPhotos.isChecked
         binding.maxSteps.text.toString().toIntOrNull()?.let { settings.maxSteps = it }
         settings.extraBlocked = binding.extraBlocked.text.toString().lines()
         settings.allowed = binding.allowed.text.toString().lines()

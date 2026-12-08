@@ -5,6 +5,10 @@ import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
@@ -13,6 +17,9 @@ import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Base64
+import android.view.Display
+import android.view.KeyEvent
 import android.provider.AlarmClock
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -23,6 +30,8 @@ import com.mslee.galaxyvoice.core.action.AppEntry
 import com.mslee.galaxyvoice.core.action.Device
 import com.mslee.galaxyvoice.core.action.Direction
 import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.action.Mark
+import com.mslee.galaxyvoice.core.action.MediaAction
 import com.mslee.galaxyvoice.core.action.VolumeChange
 import com.mslee.galaxyvoice.core.screen.Bounds
 import com.mslee.galaxyvoice.core.screen.Element
@@ -34,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
+import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
 /**
@@ -129,22 +139,155 @@ class AndroidDevice(
         }
     }
 
+    /**
+     * 조작할 앱의 화면. 보통은 '활성 창'이지만, 우리 떠 있는 버튼이나 화면 캡처 도구 막대·시스템 창처럼
+     * 앱 위에 잠깐 떠 있는 창이 활성으로 잡힐 때가 있다. 그때는 그 아래의 진짜 앱 창을 찾는다.
+     */
     private fun activeRoot(): AccessibilityNodeInfo? {
         val root = try {
             service.rootInActiveWindow
         } catch (e: Exception) {
             null
         }
-        if (root != null && root.packageName?.toString() != service.packageName) return root
-        // 떠 있는 버튼을 만지는 동안에는 우리 오버레이가 '활성 창'으로 잡힐 수 있다. 그때는 앱 창을 직접 찾는다.
+        if (root != null && !passing(root.packageName?.toString())) return root
         val windows = try {
             service.windows
         } catch (e: Exception) {
             emptyList()
         }
+        // 창 목록은 위에 있는 것부터 온다.
         val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-        val window = appWindows.firstOrNull { it.isFocused } ?: appWindows.firstOrNull { it.isActive } ?: appWindows.firstOrNull()
-        return window?.root ?: root
+            .mapNotNull { w -> w.root?.let { w to it } }
+            .filter { (_, r) -> !passing(r.packageName?.toString()) }
+        val chosen = appWindows.firstOrNull { it.first.isFocused } ?: appWindows.firstOrNull { it.first.isActive } ?: appWindows.firstOrNull()
+        return chosen?.second ?: root
+    }
+
+    /** 앱 위에 잠깐 떠 있을 뿐 조작 대상이 아닌 창의 앱. */
+    private fun passing(pkg: String?): Boolean = pkg == null || pkg == service.packageName || pkg in PASSING_PACKAGES
+
+    /** 미디어 키는 화면과 상관없이 지금(또는 마지막으로) 재생하던 앱이 받는다. */
+    override suspend fun media(action: MediaAction): ActionResult {
+        val audio = service.getSystemService(AudioManager::class.java)
+        val code = when (action) {
+            MediaAction.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaAction.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        }
+        try {
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        } catch (e: Exception) {
+            return ActionResult.fail("미디어 키를 보내지 못했습니다")
+        }
+        if (action == MediaAction.PAUSE) return ActionResult.OK
+        // 재생·곡 넘기기는 소리가 실제로 나는지 잠깐 지켜본다(받을 앱이 없으면 아무 일도 일어나지 않는다).
+        val start = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - start < MEDIA_WAIT_MS) {
+            if (audio.isMusicActive) return ActionResult.OK
+            delay(150)
+        }
+        return ActionResult.fail("재생 중인 음악이 없습니다. 음악 앱에서 먼저 한 곡을 재생해 주세요")
+    }
+
+    override fun keyboardShowing(): Boolean = try {
+        service.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    } catch (e: Exception) {
+        false
+    }
+
+    override fun audioPlaying(): Boolean? = try {
+        service.getSystemService(AudioManager::class.java).isMusicActive
+    } catch (e: Exception) {
+        null
+    }
+
+    /** 화면을 찍어(우리 떠 있는 창은 감추고) 줄인 뒤 요소 번호를 그려 JPEG으로 만든다. */
+    override suspend fun look(marks: List<Mark>): String? {
+        // 사진에는 화면 전체가 담긴다. 화면 어디에든(분할 화면, 팝업 창 포함) 차단 앱이 보이면 찍지 않는다.
+        if (blockedAppVisible()) return null
+        val shot = service.overlay.hiddenForCapture { takeScreenshot() } ?: return null
+        return withContext(Dispatchers.Default) {
+            try {
+                val hardware = shot.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, shot.colorSpace) }
+                    ?: return@withContext null
+                val full = hardware.copy(Bitmap.Config.ARGB_8888, false)
+                hardware.recycle()
+                val scale = minOf(1f, LOOK_MAX_SIDE / maxOf(full.width, full.height).toFloat())
+                val image = Bitmap.createScaledBitmap(
+                    full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true,
+                ).copy(Bitmap.Config.ARGB_8888, true)
+                full.recycle()
+                drawMarks(Canvas(image), marks, scale)
+                val out = ByteArrayOutputStream()
+                image.compress(Bitmap.CompressFormat.JPEG, LOOK_QUALITY, out)
+                image.recycle()
+                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun blockedAppVisible(): Boolean {
+        val blocked = settings.blockedApps()
+        val packages = HashSet<String>()
+        try {
+            service.rootInActiveWindow?.packageName?.let { packages += it.toString() }
+            service.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .forEach { w -> w.root?.packageName?.let { packages += it.toString() } }
+        } catch (e: Exception) {
+            return true // 무엇이 떠 있는지 모르면 찍지 않는다
+        }
+        return packages.any { blocked.isBlocked(it, labelOf(it)) }
+    }
+
+    private suspend fun takeScreenshot(): AccessibilityService.ScreenshotResult? = suspendCancellableCoroutine { cont ->
+        try {
+            service.takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                service.mainExecutor,
+                object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                        if (cont.isActive) cont.resume(result) else result.hardwareBuffer.close()
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
+
+    /** 요소마다 빨간 테두리와 번호표를 그린다. 번호표는 상자 왼쪽 위 안쪽에 둔다. */
+    private fun drawMarks(canvas: Canvas, marks: List<Mark>, scale: Float) {
+        val box = Paint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.RED
+            isAntiAlias = true
+        }
+        val tag = Paint().apply { color = Color.RED }
+        val text = Paint().apply {
+            color = Color.WHITE
+            textSize = LOOK_TEXT_PX
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+        for (m in marks) {
+            val r = RectF(m.bounds.left * scale, m.bounds.top * scale, m.bounds.right * scale, m.bounds.bottom * scale)
+            if (r.width() < 2 || r.height() < 2) continue
+            canvas.drawRect(r, box)
+            val label = m.id.toString()
+            val w = text.measureText(label) + 6
+            val h = LOOK_TEXT_PX + 4
+            canvas.drawRect(r.left, r.top, r.left + w, r.top + h, tag)
+            canvas.drawText(label, r.left + 3, r.top + LOOK_TEXT_PX, text)
+        }
     }
 
     private fun screenBounds(): Bounds? = try {
@@ -170,9 +313,11 @@ class AndroidDevice(
 
     // ── 누르기·입력·넘기기 ─────────────────────────────────────
 
-    override suspend fun tap(element: Element): ActionResult = onNode(element) { node ->
-        val target = selfOrAncestor(node) { it.isClickable }
-        if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@onNode ActionResult.OK
+    override suspend fun tap(element: Element, touch: Boolean): ActionResult = onNode(element) { node ->
+        if (!touch) {
+            val target = selfOrAncestor(node) { it.isClickable }
+            if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@onNode ActionResult.OK
+        }
         val r = boundsOf(node) ?: return@onNode ActionResult.fail("요소가 화면 밖에 있습니다")
         if (tapAt(r.exactCenterX(), r.exactCenterY(), TAP_MS)) ActionResult.OK else ActionResult.fail("터치 동작이 취소되었습니다")
     }
@@ -476,6 +621,18 @@ class AndroidDevice(
     }
 
     private companion object {
+        /** 앱 위에 잠깐 뜨는 창(화면 캡처 도구 막대, 엣지 패널). 조작할 앱으로 보지 않는다. 알림창(시스템 UI)은 읽어야 하므로 넣지 않는다. */
+        val PASSING_PACKAGES = setOf(
+            "com.samsung.android.app.smartcapture",
+            "com.samsung.android.app.cocktailbarservice",
+            "com.samsung.android.app.taskedge",
+        )
+
+        /** 화면 사진의 긴 변(픽셀). 글자가 읽힐 만큼 크면서 요금이 적게 들도록. */
+        const val MEDIA_WAIT_MS = 2500L
+        const val LOOK_MAX_SIDE = 1280f
+        const val LOOK_QUALITY = 70
+        const val LOOK_TEXT_PX = 22f
         const val GONE = "화면이 바뀌어 그 요소가 사라졌습니다"
         const val APPS_FRESH_MS = 5 * 60_000L
         const val MAX_ANCESTORS = 5

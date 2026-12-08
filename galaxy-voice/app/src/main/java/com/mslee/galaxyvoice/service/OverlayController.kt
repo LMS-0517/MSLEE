@@ -192,6 +192,19 @@ class OverlayController(
             area.top <= touched.bottom && touched.top <= area.bottom
     }
 
+    /** 화면 사진을 찍는 동안 이 앱의 떠 있는 창들을 잠깐 감춘다(앱 화면을 가리지 않게). */
+    suspend fun <T> hiddenForCapture(block: suspend () -> T): T {
+        val views = listOfNotNull(bubble?.root, status?.root, confirm?.root)
+        val previous = views.map { it.visibility }
+        views.forEach { it.visibility = View.INVISIBLE }
+        try {
+            delay(CAPTURE_SETTLE_MS) // 감춘 화면이 실제로 그려질 시간
+            return block()
+        } finally {
+            views.forEachIndexed { i, v -> v.visibility = previous[i] }
+        }
+    }
+
     // ── 상태창 ─────────────────────────────────────────────────
 
     /** 화면 위쪽에 진행 상황을 보여 준다. 터치는 통과하고, 떠 있는 동안 화면이 꺼지지 않는다. */
@@ -283,5 +296,6 @@ class OverlayController(
     private companion object {
         const val BUBBLE_DP = 56
         const val PASS_THROUGH_SETTLE_MS = 90L
+        const val CAPTURE_SETTLE_MS = 120L
     }
 }

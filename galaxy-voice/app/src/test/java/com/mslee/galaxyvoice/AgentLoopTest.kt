@@ -226,9 +226,9 @@ class AgentLoopTest {
         val deadScroll = llm.toolResults[2].single()
         val goodTap = llm.toolResults[3].single()
         assertFalse(opened.content.contains("달라진 것이 없습니다"))
-        assertTrue(deadTap.content.contains("화면에 달라진 것이 없습니다"))
+        assertTrue(deadTap.content.contains("글로 된 화면에는 달라진 것이 없습니다"))
         assertFalse(deadTap.isError) // 실패가 아니라 참고 정보다
-        assertTrue(deadScroll.content.contains("화면에 달라진 것이 없습니다"))
+        assertTrue(deadScroll.content.contains("글로 된 화면에는 달라진 것이 없습니다"))
         assertFalse(goodTap.content.contains("달라진 것이 없습니다"))
         // 기록에도 같은 안내가 남아, 공유받았을 때 헛눌림을 알아볼 수 있다.
         assertTrue(out.trace[1].result.contains("달라진 것이 없습니다"))

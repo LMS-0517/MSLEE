@@ -114,6 +114,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("follow_up", true)
         set(value) = prefs.edit { putBoolean("follow_up", value) }
 
+    /** 음악·영상이 나오는 중에도 명령이 끝난 뒤 이어서 들을지(듣는 동안 소리가 멈춘다). */
+    var followUpOverMusic: Boolean
+        get() = prefs.getBoolean("follow_up_music", false)
+        set(value) = prefs.edit { putBoolean("follow_up_music", value) }
+
     /** 앱이 말하는 도중에도 마이크를 열어, 사용자가 말하면 읽기를 멈추고 바로 듣는다. */
     var bargeIn: Boolean
         get() = prefs.getBoolean("barge_in", true)
@@ -148,7 +153,12 @@ class AppSettings(context: Context) {
 
     fun blockedApps() = BlockedApps(extraBlocked, allowed, app.packageName)
 
-    fun agentConfig() = AgentConfig(maxSteps = maxSteps)
+    /** 글로 된 화면만으로 알 수 없을 때 화면 사진을 찍어 Claude에게 보여 줄지. */
+    var screenPhotos: Boolean
+        get() = prefs.getBoolean("screen_photos", true)
+        set(value) = prefs.edit { putBoolean("screen_photos", value) }
+
+    fun agentConfig() = AgentConfig(maxSteps = maxSteps, maxLooks = if (screenPhotos) AgentConfig().maxLooks else 0)
 
     private inline fun <reified T : Enum<T>> enumOr(key: String, default: T): T =
         prefs.getString(key, null)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default

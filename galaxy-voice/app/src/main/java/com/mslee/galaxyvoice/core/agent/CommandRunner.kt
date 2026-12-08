@@ -23,6 +23,8 @@ data class CommandRecord(
     val durationMillis: Long = 0,
     /** 오류가 났을 때의 기술적인 내용(기록 공유용). */
     val error: String? = null,
+    /** 비서에게 한 말이 아닌 것(혼잣말·주변 소리)으로 보고 아무것도 하지 않았다. */
+    val ignored: Boolean = false,
 ) {
     enum class Kind { FAST, AGENT, NONE }
 }
@@ -47,21 +49,24 @@ class CommandRunner(
      * @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). Claude가 맡는 명령에만 쓰인다.
      * @param alternatives 음성 인식기가 함께 준 다른 후보. 첫 후보로는 앱·버튼을 못 찾는데 다른 후보로 찾으면
      *   그 후보를 쓴다([CommandPicker]). Claude에게도 "다르게 들렸을 수 있는 말"로 알려 준다.
+     * @param soundWas 명령을 듣기 직전에 음악·영상 소리가 나고 있었는지([AgentLoop.run] 참고).
      */
     suspend fun run(
         rawCommand: String,
         history: List<Exchange> = emptyList(),
         alternatives: List<String> = emptyList(),
+        soundWas: Boolean = false,
     ): CommandRecord {
         val startedAt = nowMillis()
         var command = FastCommands.stripWakeName(rawCommand)
         var loop: AgentLoop? = null
         var pickedNote: TraceStep? = null
+        var mediaNote: TraceStep? = null
         fun finish(record: CommandRecord): CommandRecord =
             record.copy(
                 startedAtMillis = startedAt,
                 durationMillis = nowMillis() - startedAt,
-                trace = listOfNotNull(pickedNote) + record.trace,
+                trace = listOfNotNull(pickedNote, mediaNote) + record.trace,
             ).also(onRecord)
 
         try {
@@ -86,6 +91,12 @@ class CommandRunner(
                 null -> Unit
                 // 화면에서 그 글자의 버튼을 딱 하나 찾았을 때만 바로 누른다. 못 찾으면 Claude가 화면을 보고 판단한다.
                 is FastCommand.TapLabel -> tapByLabel(command, fast.label)?.let { return finish(it) }
+                // 미디어 키가 먹지 않으면(받을 음악 앱이 없음) Claude가 화면을 보고 직접 틀거나 넘긴다.
+                is FastCommand.Media -> {
+                    val record = runFast(command, fast)
+                    if (record.status == Status.DONE || llm() == null) return finish(record)
+                    mediaNote = TraceStep("미디어 키 ${fast.action.label}", false, record.spoken + " → Claude에게 넘김")
+                }
                 else -> return finish(runFast(command, fast))
             }
             val client = llm() ?: return finish(
@@ -95,9 +106,21 @@ class CommandRunner(
                 ),
             )
             val agent = AgentLoop(client, device, user, policy, config(), nowMillis).also { loop = it }
-            val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso)
+            val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso, soundWas)
+            val shrugged = out.status == Status.DONE && out.spoken.trim().trim('.', ' ') == SystemPrompt.IGNORE
+            // 버튼을 누르지 않고 이어 들은 말(이전 대화가 있는 말)만 조용히 넘긴다.
+            // 버튼을 눌러 직접 시킨 첫 명령은 못 알아들었다고 알려 다시 말하게 한다.
+            val ignored = shrugged && out.steps == 0 && history.isNotEmpty()
+            val spoken = when {
+                ignored -> ""
+                shrugged -> "무슨 말씀인지 잘 알아듣지 못했습니다. 다시 한번 말씀해 주세요."
+                else -> out.spoken
+            }
             return finish(
-                CommandRecord(command, CommandRecord.Kind.AGENT, out.status, out.spoken, out.steps, out.usage, out.trace),
+                CommandRecord(
+                    command, CommandRecord.Kind.AGENT, out.status, spoken,
+                    out.steps, out.usage, out.trace, ignored = ignored,
+                ),
             )
         } catch (e: CancellationException) {
             finish(agentRecord(command, loop, Status.CANCELLED, "", null))
@@ -142,6 +165,11 @@ class CommandRunner(
                     fast.on -> "손전등을 켰습니다."
                     else -> "손전등을 껐습니다."
                 }
+            }
+            is FastCommand.Media -> {
+                val r = device.media(fast.action)
+                // 잘 됐으면 말하지 않는다(음악을 가리지 않게). 안 됐을 때만 이유를 말한다.
+                r.ok to if (r.ok) "" else r.detail.ifEmpty { "${fast.action.label}을(를) 하지 못했습니다." }
             }
             is FastCommand.SetAlarm -> {
                 val r = device.setAlarm(fast.hour, fast.minute)
