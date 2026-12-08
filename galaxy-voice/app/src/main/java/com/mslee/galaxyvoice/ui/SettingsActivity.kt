@@ -78,6 +78,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.switchBubble.isChecked = settings.showBubble
         binding.switchSpeak.isChecked = settings.speak
+        binding.switchFollowUp.isChecked = settings.followUp
         binding.switchHidden.isChecked = settings.includeHidden
         binding.maxSteps.setText(settings.maxSteps.toString())
         binding.extraBlocked.setText(settings.extraBlocked.joinToString("\n"))
@@ -97,6 +98,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         settings.showBubble = binding.switchBubble.isChecked
         settings.speak = binding.switchSpeak.isChecked
+        settings.followUp = binding.switchFollowUp.isChecked
         settings.includeHidden = binding.switchHidden.isChecked
         binding.maxSteps.text.toString().toIntOrNull()?.let { settings.maxSteps = it }
         settings.extraBlocked = binding.extraBlocked.text.toString().lines()

@@ -138,6 +138,12 @@
             android:text="결과를 소리 내어 읽기" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchFollowUp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="이어 듣기 (끝나면 버튼 없이 계속 말하기. 조용하면 끝)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchHidden"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

@@ -8,6 +8,8 @@ import android.os.Build
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.action.Key
 import com.mslee.galaxyvoice.core.agent.CommandRunner
+import com.mslee.galaxyvoice.core.agent.Exchange
+import com.mslee.galaxyvoice.core.agent.FastCommands
 import com.mslee.galaxyvoice.core.agent.LlmClient
 import com.mslee.galaxyvoice.core.agent.UserChannel
 import com.mslee.galaxyvoice.core.safety.ConfirmRequest
@@ -41,7 +43,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 음성 명령 한 건의 흐름을 묶는다: 듣기 → 실행 → (필요하면 확인 질문) → 결과 말하기.
+ * 음성 대화의 흐름을 묶는다: 듣기 → 실행 → (필요하면 확인 질문) → 결과 말하기 → 이어서 듣기.
+ * 한 번 부르면 조용해지거나 "그만"이라고 할 때까지 버튼 없이 계속 말로 시킬 수 있다.
  * 한 번에 한 건만 처리하고, 떠 있는 버튼을 다시 누르면 언제든 멈춘다.
  */
 class VoiceController(
@@ -107,10 +110,10 @@ class VoiceController(
         }
     }
 
-    // ── 명령 한 건 ─────────────────────────────────────────────
+    // ── 대화 한 번(명령 한 건 또는 이어지는 여러 건) ─────────────
 
     private suspend fun session(typed: String?) {
-        val text = if (typed != null) {
+        var text = if (typed != null) {
             overlay.setBubbleState(BubbleState.WORKING)
             overlay.showStatus("준비하는 중", typed)
             // 이 앱의 화면은 조작 대상이 아니므로, 먼저 홈으로 나가 조작할 화면을 만든다.
@@ -120,7 +123,7 @@ class VoiceController(
             }
             typed
         } else {
-            when (val heard = listen("말씀하세요")) {
+            when (val heard = listen("말씀하세요", probe = true)) {
                 is Result.Heard -> heard.text
                 is Result.Failed -> {
                     reportListenFailure(heard)
@@ -128,11 +131,28 @@ class VoiceController(
                 }
             }
         }
-        command = text
-        overlay.setBubbleState(BubbleState.WORKING)
-        overlay.showStatus("처리하는 중", text)
-        val record = newRunner().run(text)
-        if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+        val history = ArrayDeque<Exchange>()
+        while (true) {
+            if (typed == null && FastCommands.isClosing(text)) {
+                overlay.showStatus("갤럭시", "네, 여기까지 하겠습니다")
+                delay(700)
+                return
+            }
+            command = text
+            overlay.setBubbleState(BubbleState.WORKING)
+            overlay.showStatus("처리하는 중", text)
+            val record = newRunner().run(text, history.toList())
+            if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+
+            // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
+            if (typed != null || !settings.followUp) return
+            history.addLast(Exchange(record.command, record.spoken))
+            while (history.size > HISTORY_TURNS) history.removeFirst()
+            command = ""
+            // 조용하면(더 시킬 일이 없으면) 그대로 끝낸다.
+            val next = listen("이어서 말씀하세요", hint = "듣는 중… 끝내려면 ‘그만’") as? Result.Heard ?: return
+            text = next.text
+        }
     }
 
     private fun newRunner() = CommandRunner(
@@ -184,13 +204,16 @@ class VoiceController(
     /**
      * 한 번 듣는다. '자동'에서는 서비스에서 바로 듣고, 그게 이 폰에서 막혀 있으면 듣기 화면으로 바꾼다.
      * 백그라운드 마이크가 막힌 폰은 오류 대신 무음만 주기도 해서, 연달아 아무것도 못 들으면 듣기 화면을 써 본다.
+     *
+     * @param probe 못 들었을 때 듣기 화면으로 바꿔 볼지. 사용자가 방금 버튼을 눌러 말하려는 것이 분명한
+     *   첫 듣기에서만 켠다. 확인 질문이나 이어 듣기에서는 말없이 넘어가는 것이 정상이라 켜지 않는다.
      */
-    private suspend fun listen(title: String): Result {
+    private suspend fun listen(title: String, probe: Boolean = false, hint: String = "듣는 중…"): Result {
         if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return Result.Failed(Reason.NO_PERMISSION, via = "권한 없음")
         }
         overlay.setBubbleState(BubbleState.LISTENING)
-        overlay.showStatus(title, "듣는 중…")
+        overlay.showStatus(title, hint)
         val onPartial = { text: String -> overlay.showStatus(title, text) }
         try {
             val path = settings.micPath
@@ -202,7 +225,7 @@ class VoiceController(
                 settings.directSilentCount = 0
                 return direct
             }
-            if (path == MicPath.DIRECT) return direct
+            if (path == MicPath.DIRECT || !probe) return direct
             val failure = direct as Result.Failed
             val suspicious = when (failure.reason) {
                 Reason.NO_SPEECH -> {
@@ -387,6 +410,9 @@ class VoiceController(
 
     private companion object {
         const val SILENT_TRIES = 2
+
+        /** 이어지는 대화에서 Claude에게 함께 알려 주는 앞선 대화의 수. */
+        const val HISTORY_TURNS = 3
         const val ACTIVITY_LISTEN_MS = 25_000L
         const val CONFIRM_MS = 45_000L
         const val SCREEN_TEST_LINES = 25
