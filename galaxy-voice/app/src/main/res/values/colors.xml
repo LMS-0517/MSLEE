@@ -4,7 +4,11 @@
     <color name="brand_dark">#1A237E</color>
     <color name="ok">#2E7D32</color>
     <color name="warn">#C62828</color>
+    <color name="listening">#E53935</color>
+    <color name="working">#37474F</color>
     <color name="panel_bg">#F21C1F2B</color>
     <color name="panel_text">#FFFFFFFF</color>
     <color name="panel_sub">#FFB8C0D9</color>
+    <color name="panel_button">#FF3A3F52</color>
+    <color name="notice_bg">#1FFFA000</color>
 </resources>

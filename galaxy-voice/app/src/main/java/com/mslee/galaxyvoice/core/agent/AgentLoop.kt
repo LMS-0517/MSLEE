@@ -100,11 +100,14 @@ class AgentLoop(
                 }
                 currentCoroutineContext().ensureActive()
                 steps++
+                val before = screen.render()
                 val step = execute(call)
                 errorsInRow = if (step.ok) 0 else errorsInRow + 1
                 val shown = screen.render()
-                trace += TraceStep(describe(call), step.ok, step.message, shown)
-                results += ToolResult(call.id, step.message + "\n\n[현재 화면]\n" + shown, isError = !step.ok)
+                // 동작은 받아들여졌는데 화면이 그대로면 헛눌렸거나 목록 끝일 수 있다. 같은 동작만 되풀이하지 않게 알려 준다.
+                val message = if (step.acted && step.ok && shown == before) step.message + UNCHANGED else step.message
+                trace += TraceStep(describe(call), step.ok, message, shown)
+                results += ToolResult(call.id, message + "\n\n[현재 화면]\n" + shown, isError = !step.ok)
             }
             if (errorsInRow >= config.maxErrorsInRow) {
                 return outcome(Status.ERROR, "여러 번 시도했지만 잘 되지 않아 멈췄습니다. 기록을 공유해 주시면 살펴보겠습니다.")
@@ -116,7 +119,8 @@ class AgentLoop(
 
     private fun outcome(status: Status, spoken: String) = AgentOutcome(status, spoken, steps, usage, trace.toList())
 
-    private data class Step(val ok: Boolean, val message: String)
+    /** @param acted 폰에 실제로 동작을 보냈는지(누르기·넘기기·키). 화면이 그대로일 때 알릴지 정하는 데 쓴다. */
+    private data class Step(val ok: Boolean, val message: String, val acted: Boolean = false)
 
     private fun ok(message: String) = Step(true, message)
     private fun fail(message: String) = Step(false, message)
@@ -138,8 +142,8 @@ class AgentLoop(
         screen = device.snapshot()
     }
 
-    private fun result(r: ActionResult, done: String, failed: String): Step =
-        if (r.ok) ok(done) else fail(failed + if (r.detail.isNotEmpty()) " (${r.detail})" else "")
+    private fun result(r: ActionResult, done: String, failed: String, acted: Boolean = false): Step =
+        if (r.ok) Step(true, done, acted) else fail(failed + if (r.detail.isNotEmpty()) " (${r.detail})" else "")
 
     private fun element(call: ToolCall): Element? = call.int("element_id")?.let { screen.element(it) }
 
@@ -184,7 +188,7 @@ class AgentLoop(
         }
         refresh()
         val what = if (long) "길게 눌렀습니다" else "눌렀습니다"
-        return result(r, "[${e.id}] \"${e.label.take(30)}\"을(를) $what.", "[${e.id}]을(를) 누르지 못했습니다.")
+        return result(r, "[${e.id}] \"${e.label.take(30)}\"을(를) $what.", "[${e.id}]을(를) 누르지 못했습니다.", acted = true)
     }
 
     private suspend fun typeText(call: ToolCall): Step {
@@ -210,7 +214,7 @@ class AgentLoop(
         user.status("${direction.label} 넘기는 중")
         val r = device.scroll(direction, target)
         refresh()
-        return result(r, "${direction.label} 넘겼습니다.", "더 넘길 수 없습니다. 끝에 닿았거나 넘길 수 없는 화면입니다.")
+        return result(r, "${direction.label} 넘겼습니다.", "더 넘길 수 없습니다. 끝에 닿았거나 넘길 수 없는 화면입니다.", acted = true)
     }
 
     private suspend fun press(call: ToolCall): Step {
@@ -231,7 +235,7 @@ class AgentLoop(
         user.status("${key.label} 누르는 중")
         val r = device.press(key)
         refresh(long = key == Key.HOME)
-        return result(r, "${key.label} 키를 눌렀습니다.", "${key.label} 키를 누르지 못했습니다.")
+        return result(r, "${key.label} 키를 눌렀습니다.", "${key.label} 키를 누르지 못했습니다.", acted = true)
     }
 
     private suspend fun waitAndLook(call: ToolCall): Step {
@@ -269,6 +273,8 @@ class AgentLoop(
     }
 
     private companion object {
+        const val UNCHANGED =
+            " 다만 동작 뒤에도 화면에 달라진 것이 없습니다. 눌리지 않았거나 더 넘길 내용이 없을 수 있으니, 같은 동작을 되풀이하지 말고 다른 방법을 쓰세요."
         const val DECLINED =
             "사용자가 거절해서 실행하지 않았습니다. 이 동작을 다시 시도하지 말고, 하지 않았다고 알리며 마무리하세요."
     }

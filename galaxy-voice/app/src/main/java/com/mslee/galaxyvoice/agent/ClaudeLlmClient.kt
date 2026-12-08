@@ -61,14 +61,17 @@ class ClaudeLlmClient(
     maxRetries: Int = 2,
 ) : LlmClient {
 
-    private val client: AnthropicClient = AnthropicOkHttpClient.builder()
-        .apiKey(apiKey)
-        .timeout(timeout)
-        .maxRetries(maxRetries)
-        .apply { if (baseUrl != null) baseUrl(baseUrl) }
-        .build()
+    /** 처음 쓸 때 만든다. SDK를 불러오다 생기는 문제도 [guard] 안에서 잡히게 하려는 것이다. */
+    private val client: AnthropicClient by lazy {
+        AnthropicOkHttpClient.builder()
+            .apiKey(apiKey)
+            .timeout(timeout)
+            .maxRetries(maxRetries)
+            .apply { if (baseUrl != null) baseUrl(baseUrl) }
+            .build()
+    }
 
-    override fun newSession(system: String, tools: List<ToolSpec>): LlmSession = Session(system, tools)
+    override fun newSession(system: String, tools: List<ToolSpec>): LlmSession = guard { Session(system, tools) }
 
     /** 연결 시험: 가장 짧은 요청을 보내 키와 모델이 유효한지 확인한다. 답한 글을 돌려준다. */
     suspend fun ping(): String {
@@ -118,8 +121,10 @@ class ClaudeLlmClient(
                 // 사용자가 정지를 눌러 끊긴 경우는 오류가 아니라 취소다.
                 currentCoroutineContext().ensureActive()
                 throw toLlmException(e)
+            } catch (e: LinkageError) {
+                throw sdkBroken(e)
             }
-            val turn = message.toTurn()
+            val turn = guard { message.toTurn() }
             // 거절된 응답은 내용이 비어 있어 기록에 넣지 않는다(대화는 여기서 끝난다).
             if (turn.stop != StopKind.REFUSAL) params.addMessage(message)
             return turn
@@ -193,6 +198,22 @@ class ClaudeLlmClient(
             }
             return LlmTurn(text.toString(), calls, stop, usage)
         }
+
+        /**
+         * SDK의 클래스를 이 기기에서 불러오지 못하는 경우(폰의 실행 환경이 SDK와 맞지 않을 때)를
+         * 앱이 죽는 대신 읽을 수 있는 오류로 바꾼다. 기록에 원인이 남아 고칠 수 있다.
+         */
+        private inline fun <T> guard(block: () -> T): T = try {
+            block()
+        } catch (e: LinkageError) {
+            throw sdkBroken(e)
+        }
+
+        private fun sdkBroken(e: LinkageError) = LlmException(
+            LlmException.Kind.OTHER,
+            "Claude SDK를 이 기기에서 불러오지 못했습니다: $e" + (e.cause?.let { " / 원인: $it" } ?: ""),
+            e,
+        )
 
         fun toLlmException(e: Exception): LlmException {
             if (e is LlmException) return e
