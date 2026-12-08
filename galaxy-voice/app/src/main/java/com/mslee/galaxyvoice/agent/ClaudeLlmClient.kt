@@ -31,6 +31,7 @@ import com.mslee.galaxyvoice.core.agent.LlmTurn
 import com.mslee.galaxyvoice.core.agent.ParamType
 import com.mslee.galaxyvoice.core.agent.StopKind
 import com.mslee.galaxyvoice.core.agent.ToolCall
+import com.mslee.galaxyvoice.core.agent.ToolDefs
 import com.mslee.galaxyvoice.core.agent.ToolResult
 import com.mslee.galaxyvoice.core.agent.ToolSpec
 import com.mslee.galaxyvoice.core.agent.Usage
@@ -73,10 +74,20 @@ class ClaudeLlmClient(
 
     override fun newSession(system: String, tools: List<ToolSpec>): LlmSession = guard { Session(system, tools) }
 
-    /** 연결 시험: 가장 짧은 요청을 보내 키와 모델이 유효한지 확인한다. 답한 글을 돌려준다. */
+    /**
+     * 연결 시험: 실제 명령과 같은 도구 목록·설정으로 짧은 요청을 보낸다.
+     * 키와 모델뿐 아니라 요청 형식(도구 정의 포함)이 서버에서 받아들여지는지까지 확인하려는 것이다.
+     * 답한 글을 돌려준다.
+     */
     suspend fun ping(): String {
-        val turn = newSession("한 단어로만 답합니다.", emptyList()).start("연결 시험입니다. '정상'이라고만 답하세요.")
-        return turn.text.trim()
+        val turn = newSession("연결 시험입니다. 도구를 쓰지 말고 한 단어로만 답합니다.", ToolDefs.ALL)
+            .start("연결 시험입니다. '정상'이라고만 답하세요.")
+        return when {
+            turn.text.isNotBlank() -> turn.text.trim()
+            turn.stop == StopKind.REFUSAL -> "(요청이 거절됨)"
+            turn.toolCalls.isNotEmpty() -> "(도구 호출: ${turn.toolCalls.first().name})"
+            else -> "(빈 응답)"
+        }
     }
 
     private inner class Session(system: String, tools: List<ToolSpec>) : LlmSession {
