@@ -158,12 +158,12 @@ class ClaudeLlmClientTest {
     }
 
     @Test
-    fun `연결 시험은 도구 없이 짧게 보낸다`() = runBlocking {
+    fun `연결 시험은 실제 명령과 같은 도구 목록으로 보낸다`() = runBlocking {
         enqueue(message("""{"type":"text","text":"정상"}""", "end_turn"))
         assertEquals("정상", client().ping())
         val b = body()
-        assertNull(b["tools"])
-        assertNull(b["tool_choice"])
+        assertEquals(ToolDefs.ALL.map { it.name }, b["tools"].map { it["name"].asText() })
+        assertEquals("auto", b["tool_choice"]["type"].asText())
     }
 
     @Test
