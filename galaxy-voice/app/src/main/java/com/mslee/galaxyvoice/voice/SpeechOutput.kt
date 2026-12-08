@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -17,11 +18,19 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
+/** 읽는 속도·높낮이·목소리. */
+data class Tuning(val rate: Float = 1f, val pitch: Float = 1f, val voice: String? = null)
+
+/** 설정에서 고를 수 있는 한국어 목소리 하나. */
+data class VoiceChoice(val name: String, val label: String)
+
 /**
  * 한국어로 소리 내어 읽는다(폰에 깔린 TTS 엔진 사용). 다 읽을 때까지 기다렸다가 돌아온다.
  * 엔진이 업데이트되거나 꺼져서 연결이 끊기면 한 번 다시 연결해 본다.
+ *
+ * @param tuning 읽기 직전마다 불러 속도·높낮이·목소리를 맞춘다(설정을 바꾸면 다음 말부터 반영).
  */
-class SpeechOutput(context: Context) {
+class SpeechOutput(context: Context, private val tuning: () -> Tuning = { Tuning() }) {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val waiting = ConcurrentHashMap<String, CancellableContinuation<Boolean>>()
@@ -38,6 +47,29 @@ class SpeechOutput(context: Context) {
     private inner class Engine {
         val ready = CompletableDeferred<Boolean>()
         val tts: TextToSpeech = TextToSpeech(app) { status -> onInit(status) }
+        private var applied: Tuning? = null
+
+        /** 바뀐 것이 있을 때만 엔진에 반영한다. 고른 목소리가 없어졌으면 한국어 기본 목소리로 읽는다. */
+        fun tune(t: Tuning) {
+            if (t == applied) return
+            applied = t
+            try {
+                tts.setSpeechRate(t.rate)
+                tts.setPitch(t.pitch)
+                val voice = t.voice?.let { name -> tts.voices?.firstOrNull { it.name == name } }
+                if (voice != null) tts.voice = voice else tts.setLanguage(Locale.KOREAN)
+            } catch (e: Exception) {
+                // 엔진이 값을 받지 않으면 기본값으로 읽는다
+            }
+        }
+
+        fun koreanVoices(): List<Voice> = try {
+            tts.voices.orEmpty()
+                .filter { it.locale.language == Locale.KOREAN.language }
+                .sortedWith(compareBy({ it.isNetworkConnectionRequired }, { it.name }))
+        } catch (e: Exception) {
+            emptyList()
+        }
 
         private fun onInit(status: Int) {
             if (status != TextToSpeech.SUCCESS) {
@@ -113,6 +145,7 @@ class SpeechOutput(context: Context) {
     private suspend fun speakOnce(text: String): Outcome {
         val current = engine
         if (withTimeoutOrNull(READY_WAIT_MS) { current.ready.await() } != true) return Outcome.ENGINE_FAILED
+        current.tune(tuning())
         val id = "gv-" + counter.incrementAndGet()
         val limit = (3_000L + text.length * 250L).coerceAtMost(60_000L)
         var rejected = false
@@ -148,6 +181,19 @@ class SpeechOutput(context: Context) {
     }
 
     fun stop() = engine.stop()
+
+    /** 이 폰의 한국어 목소리 목록(설정 화면용). 엔진을 쓸 수 없으면 빈 목록. */
+    suspend fun voices(): List<VoiceChoice> {
+        val current = engine
+        if (withTimeoutOrNull(READY_WAIT_MS) { current.ready.await() } != true) return emptyList()
+        return current.koreanVoices().mapIndexed { i, v ->
+            val extra = buildList {
+                if (v.isNetworkConnectionRequired) add("인터넷 필요")
+                if (v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true) add("내려받기 필요")
+            }
+            VoiceChoice(v.name, "목소리 ${i + 1}" + (if (extra.isEmpty()) "" else " (${extra.joinToString(", ")})") + " · ${v.name}")
+        }
+    }
 
     fun shutdown() = engine.shutdown()
 

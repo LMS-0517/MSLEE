@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /** 서비스가 듣기 화면에 일을 맡기고 결과를 돌려받는 창구. */
 object ListenBroker {
-    class Request(val onPartial: (String) -> Unit) {
+    class Request(val options: SpeechInput.Options) {
         val result = CompletableDeferred<SpeechInput.Result>()
     }
 
@@ -66,7 +66,7 @@ class ListenActivity : Activity() {
         started = true
         job = CoroutineScope(Dispatchers.Main.immediate).launch {
             delay(120) // 화면이 완전히 앞에 온 뒤에 마이크를 연다
-            val result = SpeechInput(this@ListenActivity, AppSettings(this@ListenActivity)).listen(req.onPartial)
+            val result = SpeechInput(this@ListenActivity, AppSettings(this@ListenActivity)).listen(req.options)
             req.result.complete(result)
             close()
         }

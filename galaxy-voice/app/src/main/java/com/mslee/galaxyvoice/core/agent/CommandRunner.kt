@@ -43,19 +43,45 @@ class CommandRunner(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val onRecord: (CommandRecord) -> Unit = {},
 ) {
-    /** @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). Claude가 맡는 명령에만 쓰인다. */
-    suspend fun run(rawCommand: String, history: List<Exchange> = emptyList()): CommandRecord {
+    /**
+     * @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). Claude가 맡는 명령에만 쓰인다.
+     * @param alternatives 음성 인식기가 함께 준 다른 후보. 첫 후보로는 앱·버튼을 못 찾는데 다른 후보로 찾으면
+     *   그 후보를 쓴다([CommandPicker]). Claude에게도 "다르게 들렸을 수 있는 말"로 알려 준다.
+     */
+    suspend fun run(
+        rawCommand: String,
+        history: List<Exchange> = emptyList(),
+        alternatives: List<String> = emptyList(),
+    ): CommandRecord {
         val startedAt = nowMillis()
-        val command = FastCommands.stripWakeName(rawCommand)
+        var command = FastCommands.stripWakeName(rawCommand)
         var loop: AgentLoop? = null
+        var pickedNote: TraceStep? = null
         fun finish(record: CommandRecord): CommandRecord =
-            record.copy(startedAtMillis = startedAt, durationMillis = nowMillis() - startedAt).also(onRecord)
+            record.copy(
+                startedAtMillis = startedAt,
+                durationMillis = nowMillis() - startedAt,
+                trace = listOfNotNull(pickedNote) + record.trace,
+            ).also(onRecord)
 
         try {
             if (command.isBlank()) {
                 return finish(CommandRecord(rawCommand, CommandRecord.Kind.NONE, Status.DONE, "네, 말씀하세요."))
             }
             val apps = AppIndex(device.installedApps())
+            if (alternatives.isNotEmpty()) {
+                val picked = FastCommands.stripWakeName(
+                    CommandPicker.pick(listOf(rawCommand) + alternatives, apps, now()) { device.snapshot() },
+                )
+                if (picked.isNotBlank() && picked != command) {
+                    pickedNote = TraceStep("음성 후보", true, "\"$command\" 대신 \"$picked\"(앱·버튼 이름이 맞는 후보)")
+                    command = picked
+                }
+            }
+            val heardAlso = (listOf(FastCommands.stripWakeName(rawCommand)) + alternatives.map(FastCommands::stripWakeName))
+                .filter { it.isNotBlank() && it != command }
+                .distinct()
+                .take(MAX_HEARD_ALSO)
             when (val fast = FastCommands.parse(command, apps, now())) {
                 null -> Unit
                 // 화면에서 그 글자의 버튼을 딱 하나 찾았을 때만 바로 누른다. 못 찾으면 Claude가 화면을 보고 판단한다.
@@ -69,7 +95,7 @@ class CommandRunner(
                 ),
             )
             val agent = AgentLoop(client, device, user, policy, config(), nowMillis).also { loop = it }
-            val out = agent.run(command, apps, now().format(NOW_FORMAT), history)
+            val out = agent.run(command, apps, now().format(NOW_FORMAT), history, heardAlso)
             return finish(
                 CommandRecord(command, CommandRecord.Kind.AGENT, out.status, out.spoken, out.steps, out.usage, out.trace),
             )
@@ -169,6 +195,8 @@ class CommandRunner(
     }
 
     private companion object {
+        /** Claude에게 함께 알려 주는 다른 후보 수. */
+        const val MAX_HEARD_ALSO = 3
         val NOW_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE a h시 m분", Locale.KOREAN)
     }
 }

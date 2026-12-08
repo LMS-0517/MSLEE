@@ -64,14 +64,23 @@ class AgentLoop(
     val usageSoFar: Usage get() = usage
     val stepsSoFar: Int get() = steps
 
-    /** @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). */
-    suspend fun run(command: String, apps: AppIndex, nowText: String, history: List<Exchange> = emptyList()): AgentOutcome {
+    /**
+     * @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터).
+     * @param heardAlso 음성 인식기가 함께 준 다른 후보(이름을 잘못 들었을 때 참고용).
+     */
+    suspend fun run(
+        command: String,
+        apps: AppIndex,
+        nowText: String,
+        history: List<Exchange> = emptyList(),
+        heardAlso: List<String> = emptyList(),
+    ): AgentOutcome {
         this.apps = apps
         val startedAt = nowMillis()
         screen = device.snapshot()
         val session = llm.newSession(SystemPrompt.TEXT, ToolDefs.ALL)
         user.status("생각하는 중")
-        var turn = session.start(SystemPrompt.firstMessage(command, nowText, apps.labels(), screen.render(), history))
+        var turn = session.start(SystemPrompt.firstMessage(command, nowText, apps.labels(), screen.render(), history, heardAlso))
         var errorsInRow = 0
 
         while (true) {

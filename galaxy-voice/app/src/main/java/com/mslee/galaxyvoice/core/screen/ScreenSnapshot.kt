@@ -1,5 +1,7 @@
 package com.mslee.galaxyvoice.core.screen
 
+import com.mslee.galaxyvoice.core.voice.Hangul
+
 enum class Role(val label: String) {
     BUTTON("버튼"),
     INPUT("입력칸"),
@@ -69,7 +71,10 @@ data class ScreenSnapshot(
         }
         val exact = candidates.filter { normalizeLabel(it.label) == query }
         if (exact.isNotEmpty()) return exact.singleOrNull()
-        return candidates.filter { normalizeLabel(it.label).contains(query) }.singleOrNull()
+        val containing = candidates.filter { normalizeLabel(it.label).contains(query) }
+        if (containing.isNotEmpty()) return containing.singleOrNull()
+        // 잘못 들린 이름("이민성" → 이민승)은 소리가 가장 가까운 것 하나가 분명할 때만 고른다.
+        return Hangul.closest(spoken, candidates, partial = true) { listOf(it.label) }
     }
 
     fun render(): String = buildString {
