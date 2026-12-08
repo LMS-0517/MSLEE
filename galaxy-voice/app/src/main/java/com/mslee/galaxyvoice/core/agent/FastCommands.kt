@@ -37,6 +37,9 @@ sealed interface FastCommand {
         }
     }
 
+    /** 지금 화면에서 이 글자가 적힌 버튼을 누른다("전송 눌러"). 못 찾으면 Claude가 맡는다. */
+    data class TapLabel(val label: String) : FastCommand
+
     data object Stop : FastCommand
 }
 
@@ -68,7 +71,8 @@ object FastCommands {
         if (text.contains("타이머")) parseTimer(text)?.let { return it }
         if (text.contains("알람") || text.contains("깨워")) parseAlarm(text, now)?.let { return it }
 
-        return parseOpenApp(text, apps)
+        parseOpenApp(text, apps)?.let { return it }
+        return parseTapLabel(text)
     }
 
     /**
@@ -185,6 +189,21 @@ object FastCommands {
         return (apps.find(name, strict = true) as? AppMatch.Found)?.let { FastCommand.OpenApp(it.app) }
     }
 
+    // ---------- 화면 버튼 누르기 ----------
+
+    private fun parseTapLabel(text: String): FastCommand? {
+        val m = TAP_LABEL.matchEntire(text) ?: return null
+        val label = m.groupValues[1].trim().removeSuffix("버튼").removeSuffix("단추").trim()
+        if (label.isEmpty() || label.length > MAX_LABEL || label in VAGUE) return null
+        return FastCommand.TapLabel(label)
+    }
+
+    /** 이보다 긴 말은 버튼 이름이 아니라 설명이라 Claude에게 맡긴다. */
+    private const val MAX_LABEL = 15
+
+    /** 무엇을 누를지 가리키지 않는 말. 화면을 보고 판단해야 하니 Claude에게 맡긴다. */
+    private val VAGUE = setOf("그거", "이거", "저거", "그것", "이것", "저것", "그", "이", "저", "버튼", "아무거나", "다음거", "첫번째", "첫 번째", "맨 위", "맨위")
+
     // ---------- 규칙 ----------
 
     /** 문장 끝의 부탁 말투. */
@@ -236,6 +255,11 @@ object FastCommands {
     private val ALARM_ABSOLUTE = Regex("^$DAY$AMPM$HOUR_MIN(?:$ALARM_TAIL|$WAKE_TAIL)$")
     private val ALARM_PREFIXED = Regex("^알람\\s*(?:을|를)?\\s*$DAY$AMPM$HOUR_MIN\\s*(?:에|으로|로)?\\s*(?:좀\\s*)?$SET_VERB(?:해)?\\s*$P$")
     private val ALARM_RELATIVE = Regex("^$NUM\\s*(시간|분)\\s*(?:뒤|후|있다가|있다|이따)(?:에)?(?:$ALARM_TAIL|$WAKE_TAIL)$")
+
+    private val TAP_LABEL = Regex(
+        "^(.+?)\\s*(?:버튼|단추)?\\s*(?:을|를)?\\s*(?:좀\\s*)?" +
+            "(?:(?:눌러|클릭|터치|탭)(?:해)?\\s*$P|(?<=버튼|단추))$",
+    )
 
     private val OPEN_APP = Regex(
         "^(.+?)\\s*(?:앱|어플|어플리케이션|애플리케이션)?\\s*(?:을|를|좀)?\\s*" +

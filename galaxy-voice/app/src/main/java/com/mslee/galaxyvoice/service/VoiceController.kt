@@ -15,10 +15,12 @@ import com.mslee.galaxyvoice.core.agent.Exchange
 import com.mslee.galaxyvoice.core.agent.FastCommands
 import com.mslee.galaxyvoice.core.agent.LlmClient
 import com.mslee.galaxyvoice.core.agent.Status
+import com.mslee.galaxyvoice.core.agent.TraceStep
 import com.mslee.galaxyvoice.core.agent.UserChannel
 import com.mslee.galaxyvoice.core.safety.ConfirmRequest
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
 import com.mslee.galaxyvoice.core.safety.YesNo
+import com.mslee.galaxyvoice.core.voice.Echo
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
@@ -73,6 +75,9 @@ class VoiceController(
     private var job: Job? = null
     private var command = ""
     private var llm: Triple<String, String, ClaudeLlmClient>? = null
+
+    /** 이번 명령을 듣고 확인받는 동안 일어난 일(들은 말, 메아리로 버린 말, 실패 이유). 명령 기록에 함께 남긴다. */
+    private val notes = ArrayList<String>()
 
     /** 멈추라고 한 뒤 화면을 정리하는 동안에도 '일하는 중'으로 본다(연달아 두 번 눌러도 다시 듣기 시작하지 않게). */
     val busy: Boolean get() = job?.isCompleted == false
@@ -172,24 +177,34 @@ class VoiceController(
                 device.awaitSettle(long = true)
             }
             val record = newRunner().run(text, history.toList())
-            if (record.spoken.isBlank()) delay(300) else say(record.spoken)
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
-            if (typed != null || !settings.followUp) return
             // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
-            if (record.status == Status.ERROR) return
-            if (++turns >= MAX_TURNS) {
-                overlay.showStatus("갤럭시", "대화가 길어져 여기서 마칩니다. 더 시키려면 버튼을 눌러 주세요")
-                delay(2000)
+            val continuing = typed == null && settings.followUp && record.status != Status.ERROR
+            if (!continuing || ++turns >= MAX_TURNS || locked()) {
+                if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+                if (continuing && turns >= MAX_TURNS) {
+                    overlay.showStatus("갤럭시", "대화가 길어져 여기서 마칩니다. 더 시키려면 버튼을 눌러 주세요")
+                    delay(2000)
+                }
                 return
             }
-            if (locked()) return
             history.addLast(Exchange(record.command, record.spoken))
             while (history.size > HISTORY_TURNS) history.removeFirst()
             command = ""
+            // 결과를 읽는 동안에도 듣는다. 다음 명령을 말하면 읽기를 멈추고 바로 받는다.
             // 조용하면(더 시킬 일이 없으면) 그대로 끝낸다.
-            val next = listen("이어서 말씀하세요", hint = "듣는 중… 끝내려면 ‘그만’") as? Result.Heard ?: return
-            text = next.text
+            val nextTitle = "이어서 말씀하세요"
+            val nextHint = "듣는 중… 끝내려면 ‘그만’"
+            val next = if (record.spoken.isBlank()) {
+                delay(300)
+                listen(nextTitle, hint = nextHint)
+            } else {
+                speakThenListen(
+                    record.spoken, "갤럭시", record.spoken, nextTitle, nextHint, minStripWords = COMMAND_ECHO_WORDS,
+                )
+            }
+            text = (next as? Result.Heard)?.text ?: return
         }
     }
 
@@ -206,7 +221,13 @@ class VoiceController(
         llm = ::llmClient,
         config = settings::agentConfig,
         onRecord = { record ->
-            save(LogEntry(record, settings.model))
+            val withNotes = if (notes.isEmpty()) {
+                record
+            } else {
+                record.copy(trace = record.trace + notes.map { TraceStep("음성", true, it) })
+            }
+            notes.clear()
+            save(LogEntry(withNotes, settings.model))
             device.warmUp()
         },
     )
@@ -242,6 +263,10 @@ class VoiceController(
         return ClaudeLlmClient(key, model).also { llm = Triple(key, model, it) }
     }
 
+    private fun note(text: String) {
+        if (notes.size < MAX_NOTES) notes += text.take(NOTE_TEXT)
+    }
+
     /** 화면 위에 글로 보여 주고, 설정이 켜져 있으면 소리 내어 읽는다. */
     private suspend fun say(text: String) {
         overlay.showStatus("갤럭시", text)
@@ -275,7 +300,15 @@ class VoiceController(
      * @param probe 못 들었을 때 듣기 화면으로 바꿔 볼지. 사용자가 방금 버튼을 눌러 말하려는 것이 분명한
      *   첫 듣기에서만 켠다. 확인 질문이나 이어 듣기에서는 말없이 넘어가는 것이 정상이라 켜지 않는다.
      */
-    private suspend fun listen(title: String, probe: Boolean = false, hint: String = "듣는 중…"): Result {
+    /**
+     * @param shape 중간 결과를 화면에 보이기 전에 거른다. null을 돌려주면 보이지 않는다(메아리 등).
+     */
+    private suspend fun listen(
+        title: String,
+        probe: Boolean = false,
+        hint: String = "듣는 중…",
+        shape: ((String) -> String?)? = null,
+    ): Result {
         if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return Result.Failed(Reason.NO_PERMISSION, via = "권한 없음")
         }
@@ -283,7 +316,9 @@ class VoiceController(
         overlay.showStatus(title, hint)
         // 듣기가 끝난 뒤 늦게 도착한 중간 결과가 닫힌 상태창을 다시 띄우지 않게 한다.
         var live = true
-        val onPartial = { text: String -> if (live) overlay.showStatus(title, text) }
+        val onPartial = { text: String ->
+            if (live) (if (shape == null) text else shape(text))?.let { overlay.showStatus(title, it) }
+        }
         try {
             val path = settings.micPath
             if (path == MicPath.ACTIVITY || (path == MicPath.AUTO && settings.directMicFailed)) {
@@ -344,6 +379,67 @@ class VoiceController(
         }
     }
 
+    /**
+     * [text]를 소리 내어 읽고 답을 듣는다. '말 끊고 대답하기'가 켜져 있으면 읽는 동안에도 마이크를 열어 두고,
+     * 사용자가 말하기 시작하면 읽기를 멈추고 그 말을 받는다(앱이 다 읽을 때까지 기다릴 필요가 없다).
+     *
+     * 읽는 동안 들은 말은 스피커 소리(메아리)일 수 있어 [Echo]로 거른다. 메아리뿐이면 버리고 계속 듣는다.
+     *
+     * @param speakingTitle 읽는 동안 상태창 제목, [speakingHint] 그 아래 글
+     * @param title 다 읽은 뒤 들을 때의 상태창 제목, [hint] 그 아래 글
+     * @param minStripWords [Echo.residue] 참고
+     */
+    private suspend fun speakThenListen(
+        text: String,
+        speakingTitle: String,
+        speakingHint: String,
+        title: String,
+        hint: String,
+        minStripWords: Int,
+        probe: Boolean = false,
+    ): Result {
+        if (!settings.speak || !settings.bargeIn || speechOut.available == false) {
+            // 읽기와 듣기를 차례로 한다(읽지 못하면 읽을 시간만큼 글자를 띄워 둔다).
+            say(text)
+            return listen(title, probe, hint)
+        }
+        overlay.showStatus(speakingTitle, speakingHint)
+        val heardWhileSpeaking: Result.Heard? = coroutineScope {
+            val speaking = launch { speechOut.speak(text) }
+            try {
+                while (speaking.isActive) {
+                    val heard = listen(speakingTitle, hint = speakingHint) { partial ->
+                        // 메아리가 아닌 말이 들리기 시작하면 바로 읽기를 멈춘다.
+                        Echo.residue(partial, text, minStripWords).ifEmpty { null }?.also { speechOut.stop() }
+                    }
+                    when (heard) {
+                        is Result.Heard -> {
+                            val said = Echo.residue(heard.text, text, minStripWords)
+                            if (said.isNotEmpty()) {
+                                note("읽는 도중 들음: \"${heard.text}\"" + if (said != heard.text) " → \"$said\"" else "")
+                                return@coroutineScope heard.copy(text = said)
+                            }
+                            note("메아리로 버림: \"${heard.text}\"")
+                        }
+                        // 아무 말이 없었으면 읽기가 끝날 때까지 다시 듣는다. 듣기 자체가 안 되면 다 읽은 뒤에 평소처럼 듣는다.
+                        is Result.Failed -> if (heard.reason != Reason.NO_SPEECH) {
+                            note("읽는 동안 듣기 실패: ${SpeechInput.describe(heard)}")
+                            break
+                        }
+                    }
+                }
+                speaking.join()
+                null
+            } finally {
+                if (speaking.isActive) {
+                    speechOut.stop()
+                    speaking.cancel()
+                }
+            }
+        }
+        return heardWhileSpeaking ?: listen(title, probe, hint)
+    }
+
     // ── 에이전트가 사용자와 주고받는 창구 ──────────────────────
 
     override fun status(text: String) {
@@ -357,21 +453,7 @@ class VoiceController(
         try {
             return withTimeoutOrNull(CONFIRM_MS) {
                 coroutineScope {
-                    val voice = launch {
-                        if (settings.speak) speechOut.speak(request.spoken)
-                        repeat(2) { attempt ->
-                            val heard = listen("확인: ‘응’ 또는 ‘아니’")
-                            val decided = (heard as? Result.Heard)?.let { YesNo.parse(it.text) }
-                            if (decided != null) {
-                                answer.complete(decided)
-                                return@launch
-                            }
-                            if (attempt == 0 && heard is Result.Heard && settings.speak) {
-                                speechOut.speak("네 또는 아니오로 말씀해 주세요.")
-                            }
-                        }
-                        overlay.showStatus("확인을 기다리는 중", "아래 버튼을 눌러 주세요")
-                    }
+                    val voice = launch { confirmByVoice(request, answer) }
                     val decided = answer.await()
                     voice.cancelAndJoin()
                     decided
@@ -384,10 +466,50 @@ class VoiceController(
         }
     }
 
+    /**
+     * 확인 질문에 말로 답을 받는다. 질문을 읽는 도중에도 듣고, 분명한 답이 나올 때까지(또는 시간이 다 될 때까지) 계속 듣는다.
+     * 승인·거절이 분명하지 않은 말에는 한 번만 다시 묻는다.
+     */
+    private suspend fun confirmByVoice(request: ConfirmRequest, answer: CompletableDeferred<Boolean>) {
+        val title = "확인: ‘실행’ 또는 ‘취소’"
+        val hint = "듣는 중… ‘실행’ 또는 ‘취소’라고 말씀하세요"
+        var heard = speakThenListen(request.spoken, title, hint, title, hint, minStripWords = CONFIRM_ECHO_WORDS)
+        var reasked = false
+        while (true) {
+            val decided = (heard as? Result.Heard)?.let { YesNo.parse(it.text) }
+            note(
+                "확인 듣기: ${SpeechInput.describe(heard)} → " +
+                    when (decided) {
+                        true -> "승인"
+                        false -> "거절"
+                        null -> "판단 못함"
+                    },
+            )
+            if (decided != null) {
+                answer.complete(decided)
+                return
+            }
+            heard = when {
+                heard is Result.Heard && !reasked -> {
+                    reasked = true
+                    speakThenListen(REASK, title, REASK, title, hint, minStripWords = CONFIRM_ECHO_WORDS)
+                }
+                heard is Result.Failed && heard.reason in VOICE_UNUSABLE -> {
+                    overlay.showStatus("확인을 기다리는 중", "말로 답을 들을 수 없습니다. 아래 버튼을 눌러 주세요")
+                    return
+                }
+                else -> {
+                    if (heard is Result.Failed && heard.reason != Reason.NO_SPEECH) delay(RETRY_GAP_MS)
+                    // 바로 듣기가 연달아 조용하면 듣기 화면 방식으로도 들어 본다(백그라운드 마이크가 막힌 폰).
+                    listen(title, probe = true, hint = hint)
+                }
+            }
+        }
+    }
+
     override suspend fun ask(question: String): String? {
         overlay.showStatus("갤럭시", question)
-        if (settings.speak) speechOut.speak(question)
-        val heard = listen(question)
+        val heard = speakThenListen(question, "갤럭시", question, question, "듣는 중…", minStripWords = COMMAND_ECHO_WORDS)
         overlay.showStatus("처리하는 중", command.ifBlank { null })
         return (heard as? Result.Heard)?.text
     }
@@ -499,6 +621,15 @@ class VoiceController(
         const val HISTORY_TURNS = 3
         const val ACTIVITY_LISTEN_MS = 25_000L
         const val CONFIRM_MS = 45_000L
+        const val REASK = "‘실행’ 또는 ‘취소’로 말씀해 주세요."
+        val VOICE_UNUSABLE = setOf(Reason.NO_PERMISSION, Reason.UNAVAILABLE, Reason.NETWORK)
+        const val RETRY_GAP_MS = 500L
+
+        /** 메아리 거르기: 확인 답은 앞 낱말 하나라도 메아리면 떼고, 명령은 둘 이상일 때만 뗀다([Echo.residue]). */
+        const val CONFIRM_ECHO_WORDS = 1
+        const val COMMAND_ECHO_WORDS = 2
+        const val MAX_NOTES = 20
+        const val NOTE_TEXT = 200
         const val SCREEN_TEST_LINES = 25
     }
 }

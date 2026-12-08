@@ -40,6 +40,38 @@ data class ScreenSnapshot(
 ) {
     fun element(id: Int): Element? = elements.firstOrNull { it.id == id }
 
+    /**
+     * 앞서 다른 스냅샷에서 본 [old]와 같은 요소(같은 종류·글자·식별자)를 이 화면에서 찾는다.
+     * 같은 번호에 있으면 그것을, 아니면 화면에 하나뿐일 때만 그것을 돌려준다.
+     * 앱이 같은지는 부르는 쪽에서 따로 확인한다.
+     */
+    fun findSame(old: Element): Element? {
+        if (blocked) return null
+        fun same(e: Element) =
+            e.role == old.role && e.label == old.label && e.node.viewId == old.node.viewId && e.masked == old.masked
+        element(old.id)?.takeIf(::same)?.let { return it }
+        return elements.filter(::same).singleOrNull()
+    }
+
+    /**
+     * 사용자가 말한 글자로 누를 버튼을 찾는다("전송 눌러" → "전송" 버튼).
+     * 글자가 똑같은 것이 하나면 그것을, 없으면 글자를 포함하는 것이 하나뿐일 때만 그것을 돌려준다.
+     * 여럿이거나 없으면 null(애매하면 누르지 않는다).
+     */
+    fun findByLabel(spoken: String): Element? {
+        if (blocked) return null
+        val query = normalizeLabel(spoken)
+        if (query.isEmpty()) return null
+        val candidates = elements.filter { e ->
+            !e.masked && e.role != Role.INPUT && e.role != Role.SCROLL &&
+                (e.node.isClickable || e.node.isCheckable || e.role != Role.TEXT && e.role != Role.IMAGE) &&
+                e.node.isEnabled
+        }
+        val exact = candidates.filter { normalizeLabel(it.label) == query }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
+        return candidates.filter { normalizeLabel(it.label).contains(query) }.singleOrNull()
+    }
+
     fun render(): String = buildString {
         append("앱: ").append(appLabel.ifBlank { packageName })
         if (packageName.isNotBlank() && packageName != appLabel) append(" (").append(packageName).append(')')
@@ -79,6 +111,11 @@ data class ScreenSnapshot(
     }
 
     companion object {
+        private val LABEL_SKIP = Regex("[\\s\\p{Punct}·…‘’“”「」]+")
+
+        /** 버튼 글자 비교용: 띄어쓰기·문장부호를 빼고 소문자로. */
+        fun normalizeLabel(text: String): String = text.lowercase().replace(LABEL_SKIP, "")
+
         fun blocked(packageName: String, appLabel: String) =
             ScreenSnapshot(packageName, appLabel, emptyList(), blocked = true)
 

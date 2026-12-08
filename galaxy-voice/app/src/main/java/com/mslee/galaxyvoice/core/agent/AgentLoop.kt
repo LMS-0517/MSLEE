@@ -201,11 +201,8 @@ class AgentLoop(
     private suspend fun sameElementNow(old: Element): Element? {
         val previousApp = screen.packageName
         screen = device.snapshot()
-        if (screen.blocked || screen.packageName != previousApp) return null
-        fun same(e: Element) =
-            e.role == old.role && e.label == old.label && e.node.viewId == old.node.viewId && e.masked == old.masked
-        screen.element(old.id)?.takeIf(::same)?.let { return it }
-        return screen.elements.filter(::same).singleOrNull()
+        if (screen.packageName != previousApp) return null
+        return screen.findSame(old)
     }
 
     private suspend fun typeText(call: ToolCall): Step {
