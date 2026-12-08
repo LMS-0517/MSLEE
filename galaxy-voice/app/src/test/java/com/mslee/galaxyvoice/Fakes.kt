@@ -126,7 +126,7 @@ class FakePhone(
     }
 
     override suspend fun awaitSettle(long: Boolean) = Unit
-    override suspend fun tap(element: Element) = act("tap:${element.label}")
+    override suspend fun tap(element: Element, touch: Boolean) = act((if (touch) "touch:" else "tap:") + element.label)
     override suspend fun longPress(element: Element) = act("long:${element.label}")
     override suspend fun typeText(element: Element, text: String) = act("type:${element.label}=$text")
     override suspend fun scroll(direction: Direction, element: Element?) = act("scroll:${direction.id}")
@@ -136,6 +136,21 @@ class FakePhone(
     override suspend fun setFlashlight(on: Boolean) = act("flash:$on")
     override suspend fun setAlarm(hour: Int, minute: Int) = act("alarm:$hour:$minute")
     override suspend fun setTimer(seconds: Int) = act("timer:$seconds")
+
+    /** 화면 사진(가짜). null이면 찍을 수 없는 폰. */
+    var photo: String? = null
+    val looks = ArrayList<List<Int>>()
+    var playing: Boolean? = null
+    var keyboard = false
+
+    override suspend fun look(marks: List<com.mslee.galaxyvoice.core.action.Mark>): String? {
+        looks += marks.map { it.id }
+        return photo
+    }
+
+    override suspend fun media(action: com.mslee.galaxyvoice.core.action.MediaAction) = act("media:${action.id}")
+    override fun audioPlaying(): Boolean? = playing
+    override fun keyboardShowing(): Boolean = keyboard
 }
 
 class FakeUser(private val confirmAnswer: Boolean = true, private val askAnswer: String? = null) : UserChannel {

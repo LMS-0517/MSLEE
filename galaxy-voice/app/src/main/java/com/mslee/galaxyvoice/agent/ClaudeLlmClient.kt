@@ -14,6 +14,7 @@ import com.anthropic.errors.RateLimitException
 import com.anthropic.errors.ServiceUnavailableException
 import com.anthropic.errors.UnauthorizedException
 import com.anthropic.models.beta.AnthropicBeta
+import com.anthropic.models.beta.messages.BetaBase64ImageSource
 import com.anthropic.models.beta.messages.BetaCacheControlEphemeral
 import com.anthropic.models.beta.messages.BetaContentBlockParam
 import com.anthropic.models.beta.messages.BetaMessage
@@ -116,7 +117,25 @@ class ClaudeLlmClient(
                     BetaContentBlockParam.ofToolResult(
                         BetaToolResultBlockParam.builder()
                             .toolUseId(it.callId)
-                            .content(it.content)
+                            .apply {
+                                val image = it.imageJpeg
+                                if (image == null) {
+                                    content(it.content)
+                                } else {
+                                    // 화면 사진은 글과 함께 도구 결과 안에 넣는다.
+                                    contentOfBlocks(
+                                        listOf(
+                                            BetaToolResultBlockParam.Content.Block.ofText(it.content),
+                                            BetaToolResultBlockParam.Content.Block.ofImage(
+                                                BetaBase64ImageSource.builder()
+                                                    .data(image)
+                                                    .mediaType(BetaBase64ImageSource.MediaType.IMAGE_JPEG)
+                                                    .build(),
+                                            ),
+                                        ),
+                                    )
+                                }
+                            }
                             .isError(it.isError)
                             .build(),
                     )

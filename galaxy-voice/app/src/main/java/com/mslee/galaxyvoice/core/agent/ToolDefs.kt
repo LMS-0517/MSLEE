@@ -13,6 +13,8 @@ object ToolDefs {
     const val PRESS = "press"
     const val WAIT = "wait"
     const val ASK_USER = "ask_user"
+    const val LOOK = "look"
+    const val MEDIA = "media"
 
     private const val ELEMENT_ID = "가장 최근에 받은 화면에서 대상 요소의 번호."
     private const val PURPOSE =
@@ -30,7 +32,15 @@ object ToolDefs {
         ToolSpec(
             TAP,
             "현재 화면의 요소를 한 번 누릅니다. 결과로 누른 뒤의 화면이 돌아옵니다.",
-            listOf(ParamSpec("element_id", INTEGER, ELEMENT_ID), ParamSpec("purpose", STRING, PURPOSE)),
+            listOf(
+                ParamSpec("element_id", INTEGER, ELEMENT_ID),
+                ParamSpec("purpose", STRING, PURPOSE),
+                ParamSpec(
+                    "method", STRING,
+                    "누르는 방식. 보통은 click. 눌렀는데 아무 반응이 없었을 때만 touch(그 자리를 손가락처럼 직접 터치)로 다시 시도합니다.",
+                    listOf("click", "touch"),
+                ),
+            ),
         ),
         ToolSpec(
             LONG_PRESS,
@@ -74,6 +84,25 @@ object ToolDefs {
             WAIT,
             "화면이 아직 불러오는 중일 때 잠시 기다렸다가 화면을 다시 읽습니다.",
             listOf(ParamSpec("seconds", INTEGER, "기다릴 시간(초). 1에서 10 사이.")),
+        ),
+        ToolSpec(
+            MEDIA,
+            "재생 중인 음악·영상 앱에 미디어 키를 보냅니다(이어폰 버튼과 같음). 다음 곡·이전 곡·일시정지·다시 재생은 " +
+                "화면에서 버튼을 찾지 말고 이 도구를 먼저 쓰세요. 어느 화면에 있든 동작합니다.",
+            listOf(
+                ParamSpec(
+                    "action", STRING,
+                    "play: 재생(이어서 재생). pause: 일시정지. next: 다음 곡. previous: 이전 곡.",
+                    listOf("play", "pause", "next", "previous"),
+                ),
+            ),
+        ),
+        ToolSpec(
+            LOOK,
+            "지금 화면을 사진으로 봅니다. 사진 속 빨간 상자의 숫자가 [현재 화면]의 요소 번호입니다. " +
+                "이름 없는 버튼·아이콘만 있는 버튼이 무엇인지 모를 때, 재생/정지·좋아요처럼 아이콘 모양만 바뀌는 상태를 " +
+                "확인할 때, 눌렀는데 글로 된 화면이 그대로라 결과를 알 수 없을 때 씁니다. 명령 한 건에 몇 번만 쓸 수 있습니다.",
+            listOf(ParamSpec("reason", STRING, "무엇을 확인하려는지 짧게.")),
         ),
         ToolSpec(
             ASK_USER,

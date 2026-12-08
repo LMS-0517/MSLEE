@@ -6,6 +6,7 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/a11y_description"
     android:notificationTimeout="80"
     android:settingsActivity="com.mslee.galaxyvoice.ui.SettingsActivity"

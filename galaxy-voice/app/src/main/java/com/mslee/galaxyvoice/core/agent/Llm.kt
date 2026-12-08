@@ -22,7 +22,8 @@ data class ToolCall(val id: String, val name: String, val args: Map<String, Any?
     }
 }
 
-data class ToolResult(val callId: String, val content: String, val isError: Boolean = false)
+/** @param imageJpeg 함께 보낼 화면 사진(JPEG, base64). */
+data class ToolResult(val callId: String, val content: String, val isError: Boolean = false, val imageJpeg: String? = null)
 
 enum class StopKind { END, TOOL_USE, REFUSAL, MAX_TOKENS, OTHER }
 

@@ -4,6 +4,7 @@ import com.mslee.galaxyvoice.core.action.AppEntry
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.AppMatch
 import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.action.MediaAction
 import com.mslee.galaxyvoice.core.action.VolumeChange
 import java.time.LocalDateTime
 
@@ -13,6 +14,9 @@ sealed interface FastCommand {
     data class Press(val key: Key) : FastCommand
     data class Volume(val change: VolumeChange) : FastCommand
     data class Flashlight(val on: Boolean) : FastCommand
+
+    /** 재생 중인 음악·영상 앱 제어("다음 곡", "음악 멈춰"). 화면과 상관없이 미디어 키로 보낸다. */
+    data class Media(val action: MediaAction) : FastCommand
 
     /** @param tomorrow 울리는 때가 내일인지(안내 문장용). 시계 앱에는 시·분만 넘긴다. */
     data class SetAlarm(val hour: Int, val minute: Int, val tomorrow: Boolean) : FastCommand {
@@ -55,6 +59,10 @@ object FastCommands {
         val tight = text.replace(" ", "")
 
         if (STOP.matches(tight)) return FastCommand.Stop
+        if (MEDIA_NEXT.matches(tight)) return FastCommand.Media(MediaAction.NEXT)
+        if (MEDIA_PREVIOUS.matches(tight)) return FastCommand.Media(MediaAction.PREVIOUS)
+        if (MEDIA_PAUSE.matches(tight)) return FastCommand.Media(MediaAction.PAUSE)
+        if (MEDIA_PLAY.matches(tight)) return FastCommand.Media(MediaAction.PLAY)
         if (BACK.matches(tight)) return FastCommand.Press(Key.BACK)
         if (HOME.matches(tight)) return FastCommand.Press(Key.HOME)
         if (RECENTS.matches(tight)) return FastCommand.Press(Key.RECENTS)
@@ -225,6 +233,19 @@ object FastCommands {
             "수고했어|수고했어요|수고하셨습니다|잘했어|잘했어요|" +
             "종료|종료해|대화종료|대화끝|아니|아니야|아니요|아냐" +
             ")$P$",
+    )
+    private const val SONG = "(?:곡|노래|음악|트랙)"
+    private val MEDIA_NEXT = Regex(
+        "^(?:다음$SONG(?:으로|로|을|를)?(?:넘겨|넘어가|재생|재생해|틀어|들려|가|바꿔|해)?|$SONG(?:을|를|좀)?(?:넘겨|바꿔|다음으로넘겨))$P$",
+    )
+    private val MEDIA_PREVIOUS = Regex(
+        "^(?:이전|앞|전|아까)$SONG(?:으로|로|을|를)?(?:돌아가|넘겨|재생|재생해|틀어|들려|가|바꿔|해)?$P$",
+    )
+    private val MEDIA_PAUSE = Regex(
+        "^(?:(?:$SONG|재생|영상|동영상)(?:을|를|좀)?(?:잠깐)?(?:멈춰|정지|일시정지|꺼|끄기|중지|스톱|그만)(?:해)?|일시정지(?:해)?|잠깐멈춰)$P$",
+    )
+    private val MEDIA_PLAY = Regex(
+        "^(?:(?:$SONG|영상|동영상)(?:을|를|좀)?(?:다시|계속|이어서)?(?:재생|틀어|켜|들려|시작)(?:해)?|(?:다시|계속|이어서)(?:재생|틀어|들려)(?:해)?)$P$",
     )
     private val BACK = Regex("^(?:뒤로|이전)(?:화면)?(?:으로)?(?:가기?|이동)?(?:눌러|해)?$P$")
     private val HOME = Regex("^(?:홈|홈화면|바탕화면|메인화면)(?:으로|로)?(?:가기?|이동|나가)?(?:해)?$P$")

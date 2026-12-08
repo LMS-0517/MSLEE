@@ -137,6 +137,25 @@ class ClaudeLlmClientTest {
     }
 
     @Test
+    fun `화면 사진은 도구 결과 안에 글과 함께 넣는다`() = runBlocking {
+        enqueue(message("""{"type":"tool_use","id":"toolu_5","name":"look","input":{"reason":"버튼 확인"}}""", "tool_use"))
+        enqueue(message("""{"type":"text","text":"네"}""", "end_turn"))
+        val session = client().newSession("지시문", ToolDefs.ALL)
+        session.start("명령")
+        session.submitToolResults(listOf(ToolResult("toolu_5", "화면 사진입니다.", isError = false, imageJpeg = "QUJD")))
+        body()
+        val result = body()["messages"][2]["content"][0]
+        assertEquals("tool_result", result["type"].asText())
+        assertEquals("toolu_5", result["tool_use_id"].asText())
+        val blocks = result["content"]
+        assertEquals(listOf("text", "image"), blocks.map { it["type"].asText() })
+        assertEquals("화면 사진입니다.", blocks[0]["text"].asText())
+        assertEquals("base64", blocks[1]["source"]["type"].asText())
+        assertEquals("image/jpeg", blocks[1]["source"]["media_type"].asText())
+        assertEquals("QUJD", blocks[1]["source"]["data"].asText())
+    }
+
+    @Test
     fun `Haiku에는 fallbacks를 보내지 않는다`() = runBlocking {
         enqueue(message("""{"type":"text","text":"네"}""", "end_turn"))
         client(ClaudeLlmClient.MODEL_HAIKU).newSession("지시문", ToolDefs.ALL).start("명령")
