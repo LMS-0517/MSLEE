@@ -33,6 +33,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("direct_mic_failed", false)
         set(value) = prefs.edit { putBoolean("direct_mic_failed", value) }
 
+    /** '바로 듣기'는 실패했는데 곧바로 듣기 화면으로는 들린 횟수. 여러 번 겹쳐야 이 폰에서 안 된다고 본다. */
+    var directFailEvidence: Int
+        get() = prefs.getInt("direct_fail_evidence", 0)
+        set(value) = prefs.edit { putInt("direct_fail_evidence", value) }
+
     /** '바로 듣기'로 아무 소리도 못 들은 횟수(연속). 마이크가 조용히 막힌 경우를 가려내는 데 쓴다. */
     var directSilentCount: Int
         get() = prefs.getInt("direct_silent", 0)

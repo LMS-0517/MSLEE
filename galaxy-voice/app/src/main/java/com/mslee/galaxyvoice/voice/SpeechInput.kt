@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -40,26 +41,29 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
     }
 
     suspend fun listen(onPartial: (String) -> Unit = {}): Result = withContext(Dispatchers.Main) {
-        var last: Result = Result.Failed(Reason.UNAVAILABLE)
+        var failure: Result.Failed? = null
         for (component in candidates()) {
             var result = listenOnce(component, onPartial)
             if (result is Result.Failed && result.reason == Reason.BUSY) {
                 delay(350) // 직전 듣기가 아직 정리되지 않았을 때
                 result = listenOnce(component, onPartial)
             }
-            last = result
             when (result) {
                 is Result.Heard -> {
                     settings.recognizer = component?.flattenToString()
                     return@withContext result
                 }
                 is Result.Failed -> {
-                    // 말을 안 했거나 인터넷·권한 문제면 다른 인식 서비스로 바꿔도 소용없다.
-                    if (result.reason != Reason.UNAVAILABLE && result.reason != Reason.ERROR) return@withContext result
+                    // 마이크는 열렸는데 말이 없었던 것이면 다른 인식 서비스로 바꿔도 소용없다.
+                    if (result.reason == Reason.NO_SPEECH) return@withContext result
+                    // 그 밖의 실패(권한·인터넷·오류)는 인식 서비스 쪽 사정일 수 있으니 다음 서비스로 넘어간다.
+                    // 끝내 안 되면 가장 먼저 난 구체적인 실패를 알려 준다.
+                    val first = failure
+                    if (first == null || first.reason == Reason.UNAVAILABLE) failure = result
                 }
             }
         }
-        last
+        failure ?: Result.Failed(Reason.UNAVAILABLE)
     }
 
     /** 시험 화면에 보여 줄, 이 폰의 음성 인식 서비스 목록. */
@@ -100,7 +104,8 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
                     cont.resume(Result.Failed(Reason.UNAVAILABLE, via = via))
                     return@suspendCancellableCoroutine
                 }
-                var finished = false
+                // 듣기가 끝났거나 취소된 뒤에 늦게 도착한 결과는 버린다.
+                val finished = AtomicBoolean(false)
                 fun release() {
                     try {
                         recognizer.cancel()
@@ -115,8 +120,7 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
                 }
 
                 fun finish(result: Result) {
-                    if (finished) return
-                    finished = true
+                    if (!finished.compareAndSet(false, true)) return
                     release()
                     if (cont.isActive) cont.resume(result)
                 }
@@ -128,7 +132,7 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
 
                     override fun onPartialResults(partialResults: Bundle?) {
                         val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!text.isNullOrBlank() && !finished) onPartial(text)
+                        if (!text.isNullOrBlank() && !finished.get()) onPartial(text)
                     }
 
                     override fun onError(error: Int) = finish(Result.Failed(reasonOf(error), error, via))
@@ -139,14 +143,9 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
                     override fun onEndOfSpeech() = Unit
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
                 })
-                // 음성 인식기는 메인 스레드에서만 다룰 수 있다.
+                // 취소는 그 자리에서 표시하고, 음성 인식기는 메인 스레드에서만 다룰 수 있어 정리만 넘긴다.
                 cont.invokeOnCancellation {
-                    Handler(Looper.getMainLooper()).post {
-                        if (!finished) {
-                            finished = true
-                            release()
-                        }
-                    }
+                    if (finished.compareAndSet(false, true)) Handler(Looper.getMainLooper()).post { release() }
                 }
                 try {
                     recognizer.startListening(recognizerIntent())
