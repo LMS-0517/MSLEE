@@ -42,7 +42,8 @@ class CommandRunner(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val onRecord: (CommandRecord) -> Unit = {},
 ) {
-    suspend fun run(rawCommand: String): CommandRecord {
+    /** @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터). Claude가 맡는 명령에만 쓰인다. */
+    suspend fun run(rawCommand: String, history: List<Exchange> = emptyList()): CommandRecord {
         val startedAt = nowMillis()
         val command = FastCommands.stripWakeName(rawCommand)
         var loop: AgentLoop? = null
@@ -64,7 +65,7 @@ class CommandRunner(
                 ),
             )
             val agent = AgentLoop(client, device, user, policy, config(), nowMillis).also { loop = it }
-            val out = agent.run(command, apps, now().format(NOW_FORMAT))
+            val out = agent.run(command, apps, now().format(NOW_FORMAT), history)
             return finish(
                 CommandRecord(command, CommandRecord.Kind.AGENT, out.status, out.spoken, out.steps, out.usage, out.trace),
             )

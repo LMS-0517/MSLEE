@@ -77,6 +77,15 @@ object FastCommands {
      */
     fun stripWakeName(raw: String): String = raw.trim().replace(WAKE_NAME, "").trim()
 
+    /**
+     * 이어 듣는 중에 들은 말이 "이제 됐어", "고마워", "그만"처럼 대화를 끝내자는 뜻인지.
+     * 말 전체가 그런 뜻일 때만 참이다("그만 보내" 같은 명령은 끝내는 말이 아니다).
+     */
+    fun isClosing(raw: String): Boolean {
+        val tight = clean(raw).replace(" ", "")
+        return STOP.matches(tight) || CLOSING.matches(tight)
+    }
+
     private fun clean(raw: String): String =
         stripWakeName(raw).replace(TRAILING_PUNCT, "").replace(SPACES, " ").trim()
 
@@ -188,6 +197,16 @@ object FastCommands {
     private val SPACES = Regex("\\s+")
 
     private val STOP = Regex("^(?:그만|그만해|그만둬|멈춰|정지|스톱|중지|중단|취소|취소해)$P$")
+    private val CLOSING = Regex(
+        "^(?:이제|이젠|응|네|아니|아니야|아니요|아냐)?(?:" +
+            "끝|끝이야|끝났어|끝났어요|끝났습니다|끝내|끝내자|이만|여기까지|" +
+            "됐어|됐어요|됐습니다|됐다|괜찮아|괜찮아요|괜찮습니다|" +
+            "없어|없어요|없습니다|더없어|더없어요|더없습니다|" +
+            "고마워|고마워요|고맙습니다|고맙다|감사|감사해|감사해요|감사합니다|땡큐|" +
+            "수고했어|수고했어요|수고하셨습니다|잘했어|잘했어요|" +
+            "종료|종료해|대화종료|대화끝|아니|아니야|아니요|아냐" +
+            ")$P$",
+    )
     private val BACK = Regex("^(?:뒤로|이전)(?:화면)?(?:으로)?(?:가기?|이동)?(?:눌러|해)?$P$")
     private val HOME = Regex("^(?:홈|홈화면|바탕화면|메인화면)(?:으로|로)?(?:가기?|이동|나가)?(?:해)?$P$")
     private val RECENTS = Regex("^(?:최근앱|최근실행앱|최근사용앱|최근앱목록|멀티태스킹|열린앱)(?:을|를|들)?(?:보여|열어|띄워)?$P$")

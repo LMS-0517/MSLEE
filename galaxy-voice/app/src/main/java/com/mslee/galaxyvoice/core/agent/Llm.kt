@@ -44,6 +44,9 @@ data class Usage(
 }
 
 /** AI의 응답 한 번. 도구 호출이 없으면 [text]가 사용자에게 들려줄 최종 답이다. */
+/** 이어지는 대화에서 앞서 주고받은 한 차례(사용자가 시킨 말과 갤럭시가 답한 말). */
+data class Exchange(val command: String, val reply: String)
+
 data class LlmTurn(
     val text: String,
     val toolCalls: List<ToolCall>,

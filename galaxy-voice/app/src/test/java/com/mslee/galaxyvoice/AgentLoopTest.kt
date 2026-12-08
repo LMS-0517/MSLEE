@@ -7,6 +7,7 @@ import com.mslee.galaxyvoice.core.agent.AgentConfig
 import com.mslee.galaxyvoice.core.agent.AgentLoop
 import com.mslee.galaxyvoice.core.agent.CommandRecord
 import com.mslee.galaxyvoice.core.agent.CommandRunner
+import com.mslee.galaxyvoice.core.agent.Exchange
 import com.mslee.galaxyvoice.core.agent.LlmClient
 import com.mslee.galaxyvoice.core.agent.LlmException
 import com.mslee.galaxyvoice.core.agent.LlmSession
@@ -354,6 +355,21 @@ class CommandRunnerTest {
         val record = runner(phone(), { null }).run("카톡으로 김과장한테 늦는다고 보내줘")
         assertEquals(Status.ERROR, record.status)
         assertTrue(record.spoken.contains("API 키"))
+    }
+
+    @Test
+    fun `이어지는 대화에서는 앞서 주고받은 말을 Claude에게 함께 알려 준다`() = runTest {
+        val llm = FakeLlm(listOf(say("김과장님 대화방을 열었습니다."), say("입력했습니다.")))
+        val r = runner(phone(), { llm })
+        val first = r.run("카톡에서 김과장 대화방 열어줘")
+        assertFalse(llm.userMessages[0].contains("[이전 대화]"))
+
+        r.run("거기에 10분 늦는다고 써줘", listOf(Exchange(first.command, first.spoken), Exchange("뒤로", "")))
+        val second = llm.userMessages[1]
+        assertTrue(second.startsWith("[이전 대화]\n사용자: 카톡에서 김과장 대화방 열어줘\n갤럭시: 김과장님 대화방을 열었습니다.\n"))
+        assertTrue(second.contains("사용자: 뒤로\n갤럭시: (바로 실행함)\n"))
+        assertTrue(second.contains("[명령]\n거기에 10분 늦는다고 써줘"))
+        assertTrue(second.indexOf("[이전 대화]") < second.indexOf("[명령]"))
     }
 
     @Test

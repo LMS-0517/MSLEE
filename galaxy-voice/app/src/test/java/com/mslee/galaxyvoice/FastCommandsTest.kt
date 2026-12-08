@@ -9,6 +9,7 @@ import com.mslee.galaxyvoice.core.agent.FastCommand
 import com.mslee.galaxyvoice.core.agent.FastCommands
 import com.mslee.galaxyvoice.core.agent.KoreanNumber
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +56,22 @@ class FastCommandsTest {
         assertEquals("com.sec.android.app.samsungapps", opened("갤럭시 스토어 열어줘"))
         assertEquals("", FastCommands.stripWakeName("갤럭시야"))
         assertEquals("갤럭시 스토어 열어줘", FastCommands.stripWakeName("갤럭시 스토어 열어줘"))
+    }
+
+    @Test
+    fun `대화를 끝내는 말을 알아듣는다`() {
+        for (t in listOf(
+            "그만", "그만해줘", "취소", "끝", "이제 끝", "됐어", "이제 됐어", "응 됐어", "괜찮아요", "없어", "더 없어",
+            "아니", "아니요", "아니 없어", "고마워", "네 고맙습니다", "감사합니다.", "수고했어", "종료", "여기까지",
+        )) {
+            assertTrue(t, FastCommands.isClosing(t))
+        }
+        for (t in listOf(
+            "그만 보내", "끝까지 내려줘", "카톡 열어줘", "아니 그거 말고 두 번째 거", "없어진 사진 찾아줘",
+            "고마워라고 보내줘", "감사합니다라고 입력해줘", "종료 버튼 눌러줘", "됐어라고 답장해", "네", "응", "",
+        )) {
+            assertFalse(t, FastCommands.isClosing(t))
+        }
     }
 
     @Test

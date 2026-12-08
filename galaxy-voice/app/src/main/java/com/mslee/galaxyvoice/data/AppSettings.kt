@@ -52,6 +52,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("speak", true)
         set(value) = prefs.edit { putBoolean("speak", value) }
 
+    /** 말로 시킨 명령이 끝나면 버튼을 다시 누르지 않아도 이어서 듣는다(조용하면 끝). */
+    var followUp: Boolean
+        get() = prefs.getBoolean("follow_up", true)
+        set(value) = prefs.edit { putBoolean("follow_up", value) }
+
     var maxSteps: Int
         get() = prefs.getInt("max_steps", 25).coerceIn(MIN_STEPS, MAX_STEPS)
         set(value) = prefs.edit { putInt("max_steps", value.coerceIn(MIN_STEPS, MAX_STEPS)) }
