@@ -15,6 +15,22 @@ enum class MicPath(val label: String) {
     ACTIVITY("듣기 화면"),
 }
 
+/** 먼저 쓸 음성 인식 엔진. */
+enum class RecognizerChoice(val label: String) {
+    /** 구글을 먼저 써 보고, 이 폰에서 된 쪽을 기억한다. */
+    AUTO("자동"),
+    GOOGLE("구글"),
+    /** 폰 설정의 기본 음성 인식(삼성 등). */
+    DEVICE("폰 기본"),
+}
+
+/** 말이 끝났다고 보기 전에 기다리는 정도. 말을 천천히 하거나 중간에 쉬면 길게. */
+enum class EndWait(val label: String, val silenceMs: Long, val unfinishedMs: Long, val unsureMs: Long, val finishedMs: Long) {
+    SHORT("짧게", 1200, 1800, 0, 0),
+    NORMAL("보통", 1800, 2500, 1000, 0),
+    LONG("길게", 2500, 3500, 1800, 1200),
+}
+
 /** 폰 안에 저장하는 설정. API 키는 여기 두지 않고 [SecureStore]에 둔다. */
 class AppSettings(context: Context) {
     private val app = context.applicationContext
@@ -43,10 +59,46 @@ class AppSettings(context: Context) {
         get() = prefs.getInt("direct_silent", 0)
         set(value) = prefs.edit { putInt("direct_silent", value) }
 
-    /** 기본 음성 인식이 안 될 때 대신 성공한 인식 서비스(ComponentName 문자열). */
+    /** 자동 모드에서 이 폰에서 마지막으로 된 인식 서비스(ComponentName 문자열). 0.1.2부터 새 키로 다시 판단한다. */
     var recognizer: String?
-        get() = prefs.getString("recognizer", null)
-        set(value) = prefs.edit { putString("recognizer", value) }
+        get() = prefs.getString("recognizer_v2", null)
+        set(value) = prefs.edit { putString("recognizer_v2", value) }
+
+    var recognizerChoice: RecognizerChoice
+        get() = enumOr("recognizer_choice", RecognizerChoice.AUTO)
+        set(value) = prefs.edit {
+            putString("recognizer_choice", value.name)
+            remove("recognizer_v2") // 엔진을 바꿨으면 기억해 둔 것도 새로 판단한다
+        }
+
+    var endWait: EndWait
+        get() = enumOr("end_wait", EndWait.NORMAL)
+        set(value) = prefs.edit { putString("end_wait", value.name) }
+
+    /** 듣기를 시작할 때 짧은 알림음을 낸다(언제 말하면 되는지 알 수 있게). */
+    var listenTone: Boolean
+        get() = prefs.getBoolean("listen_tone", true)
+        set(value) = prefs.edit { putBoolean("listen_tone", value) }
+
+    /** 내 단어장: `잘못 들린 말 = 바른 말`, 또는 자주 쓰는 이름만 한 줄에 하나. */
+    var dictionary: List<String>
+        get() = prefs.getString("dictionary", "").orEmpty().lines()
+        set(value) = prefs.edit { putString("dictionary", value.joinToString("\n").trim()) }
+
+    /** 읽는 속도(1.0 = 보통). */
+    var ttsRate: Float
+        get() = prefs.getFloat("tts_rate", 1.0f).coerceIn(TTS_MIN, TTS_MAX)
+        set(value) = prefs.edit { putFloat("tts_rate", value.coerceIn(TTS_MIN, TTS_MAX)) }
+
+    /** 목소리 높낮이(1.0 = 보통, 낮을수록 굵은 목소리). */
+    var ttsPitch: Float
+        get() = prefs.getFloat("tts_pitch", 1.0f).coerceIn(TTS_MIN, TTS_MAX)
+        set(value) = prefs.edit { putFloat("tts_pitch", value.coerceIn(TTS_MIN, TTS_MAX)) }
+
+    /** 고른 목소리 이름(TTS 엔진의 Voice.name). null이면 엔진 기본. */
+    var ttsVoice: String?
+        get() = prefs.getString("tts_voice", null)
+        set(value) = prefs.edit { putString("tts_voice", value) }
 
     var showBubble: Boolean
         get() = prefs.getBoolean("show_bubble", true)
@@ -98,11 +150,16 @@ class AppSettings(context: Context) {
 
     fun agentConfig() = AgentConfig(maxSteps = maxSteps)
 
+    private inline fun <reified T : Enum<T>> enumOr(key: String, default: T): T =
+        prefs.getString(key, null)?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default
+
     private fun lines(key: String): List<String> =
         prefs.getString(key, "").orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
 
     companion object {
         const val MIN_STEPS = 5
         const val MAX_STEPS = 60
+        const val TTS_MIN = 0.5f
+        const val TTS_MAX = 2.0f
     }
 }

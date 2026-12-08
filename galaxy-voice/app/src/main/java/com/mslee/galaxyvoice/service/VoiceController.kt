@@ -5,9 +5,12 @@ import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.util.Log
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
+import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.Key
 import com.mslee.galaxyvoice.core.agent.CommandRecord
 import com.mslee.galaxyvoice.core.agent.CommandRunner
@@ -20,7 +23,10 @@ import com.mslee.galaxyvoice.core.agent.UserChannel
 import com.mslee.galaxyvoice.core.safety.ConfirmRequest
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
 import com.mslee.galaxyvoice.core.safety.YesNo
+import com.mslee.galaxyvoice.core.screen.Role
+import com.mslee.galaxyvoice.core.voice.Corrections
 import com.mslee.galaxyvoice.core.voice.Echo
+import com.mslee.galaxyvoice.core.voice.Utterance
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
@@ -34,6 +40,7 @@ import com.mslee.galaxyvoice.voice.SpeechInput
 import com.mslee.galaxyvoice.voice.SpeechInput.Reason
 import com.mslee.galaxyvoice.voice.SpeechInput.Result
 import com.mslee.galaxyvoice.voice.SpeechOutput
+import com.mslee.galaxyvoice.voice.Tuning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -50,6 +57,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDateTime
 
 /**
  * 음성 대화의 흐름을 묶는다: 듣기 → 실행 → (필요하면 확인 질문) → 결과 말하기 → 이어서 듣기.
@@ -68,7 +76,14 @@ class VoiceController(
     private val secure = SecureStore(service)
     private val log = CommandLog(service)
     private val speechIn = SpeechInput(service, settings)
-    private val speechOut = SpeechOutput(service)
+    private val speechOut = SpeechOutput(service) { Tuning(settings.ttsRate, settings.ttsPitch, settings.ttsVoice) }
+    private var tone: ToneGenerator? = null
+
+    /** 내 단어장(대화 한 번 동안 같은 것을 쓴다). */
+    private var corrections = Corrections(emptyList())
+
+    /** 인식기에 미리 알려 줄 말: 내 단어장, 앱 이름, 지금 화면의 짧은 버튼 이름, 자주 쓰는 명령어. */
+    private var hints: List<String> = emptyList()
     private val overlay get() = service.overlay
     private val device get() = service.device
 
@@ -110,6 +125,8 @@ class VoiceController(
         stop()
         scope.cancel()
         speechOut.shutdown()
+        tone?.release()
+        tone = null
     }
 
     private fun start(block: suspend () -> Unit) {
@@ -147,13 +164,16 @@ class VoiceController(
             say("잠금을 푼 뒤에 다시 불러 주세요.")
             return
         }
+        corrections = Corrections(settings.dictionary)
+        var alternatives: List<String> = emptyList()
         var text = if (typed != null) {
             overlay.setBubbleState(BubbleState.WORKING)
             overlay.showStatus("준비하는 중", typed)
             typed
         } else {
-            when (val heard = listen("말씀하세요", probe = true)) {
-                is Result.Heard -> heard.text
+            refreshHints()
+            when (val heard = listen("말씀하세요", probe = true, tone = true)) {
+                is Result.Heard -> polish(heard, "말씀하세요").also { alternatives = it.alternatives }.text
                 is Result.Failed -> {
                     reportListenFailure(heard)
                     return
@@ -176,7 +196,7 @@ class VoiceController(
                 device.press(Key.HOME)
                 device.awaitSettle(long = true)
             }
-            val record = newRunner().run(text, history.toList())
+            val record = newRunner().run(text, history.toList(), alternatives)
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
             // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
@@ -192,20 +212,88 @@ class VoiceController(
             history.addLast(Exchange(record.command, record.spoken))
             while (history.size > HISTORY_TURNS) history.removeFirst()
             command = ""
+            refreshHints() // 화면이 바뀌었으니 새 버튼 이름을 알려 준다
             // 결과를 읽는 동안에도 듣는다. 다음 명령을 말하면 읽기를 멈추고 바로 받는다.
-            // 조용하면(더 시킬 일이 없으면) 그대로 끝낸다.
+            // 조용하면(더 시킬 일이 없으면) 한 번 더 들어 보고 끝낸다.
             val nextTitle = "이어서 말씀하세요"
             val nextHint = "듣는 중… 끝내려면 ‘그만’"
-            val next = if (record.spoken.isBlank()) {
+            var next = if (record.spoken.isBlank()) {
                 delay(300)
-                listen(nextTitle, hint = nextHint)
+                listen(nextTitle, hint = nextHint, tone = true)
             } else {
                 speakThenListen(
                     record.spoken, "갤럭시", record.spoken, nextTitle, nextHint, minStripWords = COMMAND_ECHO_WORDS,
                 )
             }
-            text = (next as? Result.Heard)?.text ?: return
+            if (next is Result.Failed && next.reason == Reason.NO_SPEECH) {
+                note("이어 듣기: 조용해서 한 번 더 들음")
+                next = listen(nextTitle, hint = nextHint)
+            }
+            val heard = next as? Result.Heard ?: return
+            val polished = polish(heard, nextTitle)
+            text = polished.text
+            alternatives = polished.alternatives
         }
+    }
+
+    /**
+     * 들은 말을 다듬는다: 말이 이어질 것처럼 끊겼으면 뒷말을 조금 더 들어 붙이고, 내 단어장대로 고친다.
+     * "그만" 같은 끝맺음이나 바로 실행할 수 있는 명령이면 더 기다리지 않는다.
+     */
+    private suspend fun polish(first: Result.Heard, title: String): Result.Heard {
+        var heard = first
+        val wait = settings.endWait
+        val apps = AppIndex(device.installedApps())
+        for (round in 1..MAX_APPENDS) {
+            val text = corrections.apply(heard.text)
+            val ready = FastCommands.isClosing(text) ||
+                FastCommands.parse(FastCommands.stripWakeName(text), apps, LocalDateTime.now()) != null
+            val ms = if (ready) {
+                0L
+            } else {
+                when (Utterance.ending(text)) {
+                    Utterance.Ending.FINISHED -> wait.finishedMs
+                    Utterance.Ending.UNFINISHED -> wait.unfinishedMs
+                    Utterance.Ending.UNSURE -> wait.unsureMs
+                }
+            }
+            if (ms <= 0) break
+            val so = heard.text
+            val more = listen(title, hint = "$so …", startTimeoutMs = ms) { "$so $it" }
+            if (more !is Result.Heard) break
+            note("이어서 들음: \"${more.text}\"")
+            heard = heard.copy(
+                text = "$so ${more.text}",
+                alternatives = heard.alternatives.map { "$it ${more.text}" } + more.alternatives.map { "$so $it" },
+            )
+        }
+        val text = corrections.apply(heard.text)
+        val alternatives = heard.alternatives.map(corrections::apply).filter { it != text }.distinct().take(MAX_ALTERNATIVES)
+        note(
+            "들음: \"${heard.text}\"" +
+                (if (text != heard.text) " → 단어장: \"$text\"" else "") +
+                (if (alternatives.isEmpty()) "" else " / 다른 후보: " + alternatives.joinToString(" / ") { "\"$it\"" }),
+        )
+        return heard.copy(text = text, alternatives = alternatives)
+    }
+
+    /** 인식기 힌트를 새로 만든다. 안드로이드 13 미만은 힌트를 받지 않으므로 화면을 읽지 않는다. */
+    private suspend fun refreshHints() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        // 중요한 것부터 넣는다(인식기에 넘기는 수에 한도가 있다): 내 단어장 → 명령어 → 화면 → 앱 이름.
+        val words = LinkedHashSet<String>()
+        words += corrections.words
+        words += COMMAND_HINTS
+        // 차단 앱 화면은 읽지 않고, 비밀번호 칸·입력칸 내용은 넣지 않는다.
+        val screen = withTimeoutOrNull(HINT_SCREEN_MS) { device.snapshot() }
+        if (screen != null && !screen.blocked) {
+            screen.elements
+                .filter { !it.masked && it.role != Role.INPUT && it.role != Role.TEXT && it.label.length in 2..HINT_LABEL_CHARS }
+                .take(HINT_SCREEN_LABELS)
+                .forEach { words += it.label }
+        }
+        device.installedApps().forEach { if (it.label.length <= HINT_LABEL_CHARS) words += it.label }
+        hints = words.toList()
     }
 
     private fun locked(): Boolean = try {
@@ -303,10 +391,18 @@ class VoiceController(
     /**
      * @param shape 중간 결과를 화면에 보이기 전에 거른다. null을 돌려주면 보이지 않는다(메아리 등).
      */
+    /**
+     * @param tone 마이크가 열리면 짧은 알림음을 낸다(설정이 켜져 있을 때). 앱이 말하는 중에 듣거나 뒷말을 이어 들을 때는 내지 않는다.
+     * @param startTimeoutMs 0보다 크면 이 시간 안에 말이 시작되지 않을 때 '못 들음'으로 끝낸다(뒷말 이어 듣기용).
+     * @param extraHints 이번 듣기에만 더 알려 줄 말(확인 질문의 '실행'·'취소' 등). 비어 있으면 [hints]를 쓴다.
+     */
     private suspend fun listen(
         title: String,
         probe: Boolean = false,
         hint: String = "듣는 중…",
+        tone: Boolean = false,
+        startTimeoutMs: Long = 0,
+        extraHints: List<String> = emptyList(),
         shape: ((String) -> String?)? = null,
     ): Result {
         if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -319,12 +415,19 @@ class VoiceController(
         val onPartial = { text: String ->
             if (live) (if (shape == null) text else shape(text))?.let { overlay.showStatus(title, it) }
         }
+        val options = SpeechInput.Options(
+            onPartial = onPartial,
+            hints = extraHints.ifEmpty { hints },
+            startTimeoutMs = startTimeoutMs,
+            endSilenceMs = settings.endWait.silenceMs,
+            onReady = { if (tone && live && settings.listenTone) beep() },
+        )
         try {
             val path = settings.micPath
             if (path == MicPath.ACTIVITY || (path == MicPath.AUTO && settings.directMicFailed)) {
-                return listenViaActivity(onPartial)
+                return listenViaActivity(options)
             }
-            val direct = speechIn.listen(onPartial)
+            val direct = speechIn.listen(options)
             if (direct is Result.Heard) {
                 if (settings.directSilentCount != 0) settings.directSilentCount = 0
                 if (settings.directFailEvidence != 0) settings.directFailEvidence = 0
@@ -342,7 +445,7 @@ class VoiceController(
             }
             if (!suspicious) return direct
             overlay.showStatus(title, "다시 한 번 말씀해 주세요…")
-            val viaActivity = listenViaActivity(onPartial)
+            val viaActivity = listenViaActivity(options)
             if (viaActivity is Result.Heard) {
                 // 말을 늦게 시작했거나 인식기가 한 번 삐끗한 것일 수 있으니, 같은 일이 거듭될 때만
                 // '이 폰은 듣기 화면으로만 들린다'고 정한다.
@@ -359,8 +462,18 @@ class VoiceController(
         }
     }
 
-    private suspend fun listenViaActivity(onPartial: (String) -> Unit): Result {
-        val request = ListenBroker.Request(onPartial)
+    /** 듣기 시작 알림음. 소리를 못 내는 폰이면 조용히 넘어간다. */
+    private fun beep() {
+        try {
+            val t = tone ?: ToneGenerator(AudioManager.STREAM_MUSIC, TONE_VOLUME).also { tone = it }
+            t.startTone(ToneGenerator.TONE_PROP_BEEP, TONE_MS)
+        } catch (e: RuntimeException) {
+            // 알림음은 부가 기능
+        }
+    }
+
+    private suspend fun listenViaActivity(options: SpeechInput.Options): Result {
+        val request = ListenBroker.Request(options)
         ListenBroker.post(request)
         try {
             service.startActivity(
@@ -397,18 +510,19 @@ class VoiceController(
         hint: String,
         minStripWords: Int,
         probe: Boolean = false,
+        extraHints: List<String> = emptyList(),
     ): Result {
         if (!settings.speak || !settings.bargeIn || speechOut.available == false) {
             // 읽기와 듣기를 차례로 한다(읽지 못하면 읽을 시간만큼 글자를 띄워 둔다).
             say(text)
-            return listen(title, probe, hint)
+            return listen(title, probe, hint, tone = true, extraHints = extraHints)
         }
         overlay.showStatus(speakingTitle, speakingHint)
         val heardWhileSpeaking: Result.Heard? = coroutineScope {
             val speaking = launch { speechOut.speak(text) }
             try {
                 while (speaking.isActive) {
-                    val heard = listen(speakingTitle, hint = speakingHint) { partial ->
+                    val heard = listen(speakingTitle, hint = speakingHint, extraHints = extraHints) { partial ->
                         // 메아리가 아닌 말이 들리기 시작하면 바로 읽기를 멈춘다.
                         Echo.residue(partial, text, minStripWords).ifEmpty { null }?.also { speechOut.stop() }
                     }
@@ -437,7 +551,7 @@ class VoiceController(
                 }
             }
         }
-        return heardWhileSpeaking ?: listen(title, probe, hint)
+        return heardWhileSpeaking ?: listen(title, probe, hint, tone = true, extraHints = extraHints)
     }
 
     // ── 에이전트가 사용자와 주고받는 창구 ──────────────────────
@@ -473,7 +587,9 @@ class VoiceController(
     private suspend fun confirmByVoice(request: ConfirmRequest, answer: CompletableDeferred<Boolean>) {
         val title = "확인: ‘실행’ 또는 ‘취소’"
         val hint = "듣는 중… ‘실행’ 또는 ‘취소’라고 말씀하세요"
-        var heard = speakThenListen(request.spoken, title, hint, title, hint, minStripWords = CONFIRM_ECHO_WORDS)
+        var heard = speakThenListen(
+            request.spoken, title, hint, title, hint, minStripWords = CONFIRM_ECHO_WORDS, extraHints = CONFIRM_HINTS,
+        )
         var reasked = false
         while (true) {
             val decided = (heard as? Result.Heard)?.let { YesNo.parse(it.text) }
@@ -492,7 +608,7 @@ class VoiceController(
             heard = when {
                 heard is Result.Heard && !reasked -> {
                     reasked = true
-                    speakThenListen(REASK, title, REASK, title, hint, minStripWords = CONFIRM_ECHO_WORDS)
+                    speakThenListen(REASK, title, REASK, title, hint, minStripWords = CONFIRM_ECHO_WORDS, extraHints = CONFIRM_HINTS)
                 }
                 heard is Result.Failed && heard.reason in VOICE_UNUSABLE -> {
                     overlay.showStatus("확인을 기다리는 중", "말로 답을 들을 수 없습니다. 아래 버튼을 눌러 주세요")
@@ -501,7 +617,7 @@ class VoiceController(
                 else -> {
                     if (heard is Result.Failed && heard.reason != Reason.NO_SPEECH) delay(RETRY_GAP_MS)
                     // 바로 듣기가 연달아 조용하면 듣기 화면 방식으로도 들어 본다(백그라운드 마이크가 막힌 폰).
-                    listen(title, probe = true, hint = hint)
+                    listen(title, probe = true, hint = hint, extraHints = CONFIRM_HINTS)
                 }
             }
         }
@@ -510,8 +626,9 @@ class VoiceController(
     override suspend fun ask(question: String): String? {
         overlay.showStatus("갤럭시", question)
         val heard = speakThenListen(question, "갤럭시", question, question, "듣는 중…", minStripWords = COMMAND_ECHO_WORDS)
+        val answer = (heard as? Result.Heard)?.let { polish(it, question).text }
         overlay.showStatus("처리하는 중", command.ifBlank { null })
-        return (heard as? Result.Heard)?.text
+        return answer
     }
 
     // ── 설치 점검의 시험 ───────────────────────────────────────
@@ -540,7 +657,7 @@ class VoiceController(
             } else {
                 val second = "마이크 시험 2/2"
                 overlay.showStatus(second, "한 번 더 ‘안녕하세요’라고 말해 보세요")
-                val viaActivity = listenViaActivity { overlay.showStatus(second, it) }
+                val viaActivity = listenViaActivity(SpeechInput.Options(onPartial = { overlay.showStatus(second, it) }))
                 report.append("듣기 화면: ").append(SpeechInput.describe(viaActivity)).append('\n')
                 if (viaActivity is Result.Heard) {
                     settings.directMicFailed = true
@@ -631,5 +748,16 @@ class VoiceController(
         const val MAX_NOTES = 20
         const val NOTE_TEXT = 200
         const val SCREEN_TEST_LINES = 25
+
+        /** 말이 끊긴 것 같을 때 뒷말을 붙여 듣는 최대 횟수. */
+        const val MAX_APPENDS = 3
+        const val MAX_ALTERNATIVES = 4
+        const val HINT_SCREEN_MS = 700L
+        const val HINT_LABEL_CHARS = 12
+        const val HINT_SCREEN_LABELS = 40
+        const val TONE_VOLUME = 60
+        const val TONE_MS = 120
+        val COMMAND_HINTS = listOf("열어", "눌러", "보내", "카톡", "문자", "전화", "검색", "뒤로", "홈", "그만", "갤럭시")
+        val CONFIRM_HINTS = listOf("실행", "취소", "응", "아니", "네", "아니요", "보내", "그만")
     }
 }

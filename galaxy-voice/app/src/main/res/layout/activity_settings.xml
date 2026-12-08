@@ -123,6 +123,188 @@
 
         <TextView
             style="@style/SectionTitle"
+            android:text="음성 인식" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="먼저 쓸 인식 엔진"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <RadioGroup
+            android:id="@+id/recGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <RadioButton
+                android:id="@+id/recAuto"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="자동 (구글을 먼저 써 보고, 되는 쪽을 기억)" />
+
+            <RadioButton
+                android:id="@+id/recGoogle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="구글 음성 인식" />
+
+            <RadioButton
+                android:id="@+id/recDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="폰 기본 음성 인식 (삼성 등)" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/recNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="이름을 자주 잘못 알아들으면 엔진을 바꿔 보세요."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="말이 끝났다고 보기 전에 기다리기"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <RadioGroup
+            android:id="@+id/waitGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/waitShort"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="짧게" />
+
+            <RadioButton
+                android:id="@+id/waitNormal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="보통" />
+
+            <RadioButton
+                android:id="@+id/waitLong"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="길게" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="말이 중간에 자주 끊기면 ‘길게’로 하세요. ‘~한테’, ‘~에서’처럼 말이 이어질 것 같은 곳에서 끊기면 뒷말을 조금 더 듣고 이어 붙입니다."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchTone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="듣기 시작할 때 ‘삑’ 소리 내기 (소리가 난 뒤 말하면 첫마디가 잘리지 않습니다)" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:labelFor="@+id/dictionary"
+            android:text="내 단어장 — 자주 잘못 알아듣는 말을 바로잡습니다. 한 줄에 하나씩 ‘잘못 들린 말 = 바른 말’, 또는 자주 쓰는 이름만 적어도 됩니다(인식기에 미리 알려 줍니다)."
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/dictionary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:hint="예:\n부산 건역 = 부산권역\n이민성 = 이민승\n재고증감"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine"
+            android:minLines="3" />
+
+        <TextView
+            style="@style/SectionTitle"
+            android:text="목소리" />
+
+        <TextView
+            android:id="@+id/rateLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <SeekBar
+            android:id="@+id/rate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="읽는 속도"
+            android:max="15"
+            android:minHeight="48dp" />
+
+        <TextView
+            android:id="@+id/pitchLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="15sp" />
+
+        <SeekBar
+            android:id="@+id/pitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="목소리 높낮이"
+            android:max="15"
+            android:minHeight="48dp" />
+
+        <TextView
+            android:id="@+id/voiceName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/voicePick"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="목소리 고르기" />
+
+            <Button
+                android:id="@+id/voiceTry"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="들어 보기" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="남자 목소리는 폰에 깔린 음성 엔진에 남자 목소리가 있을 때만 고를 수 있습니다. 높낮이를 낮추면 굵게 들립니다. 목록에 없으면 폰 설정 → 일반 → 텍스트 음성 변환에서 엔진의 음성 데이터를 내려받아 주세요."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/SectionTitle"
             android:text="동작" />
 
         <com.google.android.material.materialswitch.MaterialSwitch

@@ -1,5 +1,7 @@
 package com.mslee.galaxyvoice.core.action
 
+import com.mslee.galaxyvoice.core.voice.Hangul
+
 data class AppEntry(val label: String, val packageName: String)
 
 sealed interface AppMatch {
@@ -25,6 +27,8 @@ class AppIndex(apps: List<AppEntry>) {
 
         apps.firstOrNull { normalize(it.label) == q }?.let { return AppMatch.Found(it) }
         ALIASES[q]?.firstNotNullOfOrNull { byPackage[it] }?.let { return AppMatch.Found(it) }
+        // 잘못 들린 이름("가톡" → 카톡)은 소리가 가장 가까운 앱 하나가 분명할 때만 고른다.
+        Hangul.closest(q, apps) { app -> listOf(app.label) + aliasesOf(app.packageName) }?.let { return AppMatch.Found(it) }
         if (strict || q.length < 2) return AppMatch.NotFound
 
         val partial = apps.filter { normalize(it.label).contains(q) }
@@ -34,6 +38,8 @@ class AppIndex(apps: List<AppEntry>) {
         if (prefixed.size == 1) return AppMatch.Found(prefixed[0])
         return AppMatch.Ambiguous(partial.take(6))
     }
+
+    private fun aliasesOf(packageName: String): List<String> = ALIAS_NAMES[packageName].orEmpty()
 
     companion object {
         private val NOISE = Regex("[\\s\\p{Punct}·]+")
@@ -90,6 +96,11 @@ class AppIndex(apps: List<AppEntry>) {
             alias(listOf("com.sec.android.app.myfiles", "com.google.android.apps.nbu.files"), "내 파일", "내파일", "파일", "files")
             alias(listOf("com.samsung.android.app.notes"), "삼성 노트", "삼성노트", "노트", "메모")
             alias(listOf("com.sec.android.app.voicenote"), "음성 녹음", "음성녹음", "녹음기", "녹음")
+        }
+
+        /** 패키지 → 부르는 말들(소리로 가깝게 맞출 때 쓴다). */
+        private val ALIAS_NAMES: Map<String, List<String>> = buildMap<String, MutableList<String>> {
+            ALIASES.forEach { (name, pkgs) -> pkgs.forEach { getOrPut(it) { ArrayList() } += name } }
         }
     }
 }

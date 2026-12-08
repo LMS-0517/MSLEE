@@ -19,6 +19,7 @@ object SystemPrompt {
 - 명령이 모호하더라도 대부분은 상식적으로 판단해 진행합니다. 받는 사람이나 금액처럼 틀리면 곤란한 것만 ask_user로 묻습니다.
 - 일을 마쳤으면 도구를 호출하지 말고 결과를 한국어 존댓말 한두 문장으로 답합니다. 이 답은 그대로 읽히므로 번호, 기호, 마크다운, 이모지 없이 말하듯 씁니다.
 - 화면을 조작하지 않아도 답할 수 있는 질문(지금 화면에 뭐가 있는지, 간단한 계산이나 상식)은 바로 답합니다.
+- [명령]은 음성 인식으로 받아 적은 글이라 앱 이름, 사람 이름, 대화방 이름, 버튼 이름이 비슷한 소리의 다른 글자로 잘못 적혔을 수 있습니다. 화면이나 [설치된 앱]에 똑같은 이름이 없으면 소리가 비슷한 것을 찾고, [다르게 들렸을 수 있는 말]이 있으면 함께 참고합니다. 메시지를 받을 사람처럼 틀리면 곤란한 대상이 하나로 분명하지 않으면 ask_user로 확인합니다.
 - [이전 대화]가 함께 오면 사용자가 방금 전부터 이어서 말하고 있는 것입니다. "거기", "그 사람", "아까 그거" 같은 말은 이전 대화에 비추어 이해하되, 할 일은 [명령]에 적힌 것만 합니다. 이전 대화의 일을 다시 실행하지 않습니다.
 
 ## 안전
@@ -36,6 +37,7 @@ object SystemPrompt {
         appLabels: List<String>,
         screenText: String,
         history: List<Exchange> = emptyList(),
+        heardAlso: List<String> = emptyList(),
     ): String =
         buildString {
             if (history.isNotEmpty()) {
@@ -46,7 +48,11 @@ object SystemPrompt {
                 }
                 append('\n')
             }
-            append("[명령]\n").append(command.trim()).append("\n\n")
+            append("[명령]\n").append(command.trim()).append('\n')
+            if (heardAlso.isNotEmpty()) {
+                append("[다르게 들렸을 수 있는 말] ").append(heardAlso.joinToString(" / ") { it.trim().take(HISTORY_CHARS) }).append('\n')
+            }
+            append('\n')
             append("[지금 시각] ").append(nowText).append('\n')
             if (appLabels.isNotEmpty()) {
                 append("[설치된 앱] ").append(appLabels.joinToString(", ")).append('\n')
