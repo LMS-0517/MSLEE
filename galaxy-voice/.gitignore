@@ -1,0 +1,15 @@
+# 빌드 산출물
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+# 서명 키는 저장소에 올리지 않는다
+*.jks
+*.keystore
+*.p12
+signing/
+.kotlin/
+.idea/
+*.iml

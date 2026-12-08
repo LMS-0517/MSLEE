@@ -1,0 +1,134 @@
+package com.mslee.galaxyvoice.core.agent
+
+import com.mslee.galaxyvoice.core.action.AppIndex
+import com.mslee.galaxyvoice.core.action.Device
+import com.mslee.galaxyvoice.core.safety.SafetyPolicy
+import kotlinx.coroutines.CancellationException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** 명령 한 건의 처리 결과. 폰 안의 기록에 남는다. */
+data class CommandRecord(
+    val command: String,
+    val kind: Kind,
+    val status: Status,
+    /** 사용자에게 읽어 줄 말. 비어 있으면 말하지 않는다(뒤로·볼륨처럼 결과가 눈에 보이는 명령). */
+    val spoken: String,
+    val steps: Int = 0,
+    val usage: Usage = Usage(),
+    val trace: List<TraceStep> = emptyList(),
+    val startedAtMillis: Long = 0,
+    val durationMillis: Long = 0,
+    /** 오류가 났을 때의 기술적인 내용(기록 공유용). */
+    val error: String? = null,
+) {
+    enum class Kind { FAST, AGENT, NONE }
+}
+
+/**
+ * 인식된 문장 한 줄을 받아 처리한다: 빠른 명령이면 바로 실행하고, 아니면 Claude에게 맡긴다.
+ *
+ * @param llm API 키가 없으면 null을 돌려준다.
+ * @param onRecord 끝날 때마다(취소 포함) 한 번 불린다.
+ */
+class CommandRunner(
+    private val device: Device,
+    private val user: UserChannel,
+    private val policy: SafetyPolicy,
+    private val llm: () -> LlmClient?,
+    private val config: () -> AgentConfig = { AgentConfig() },
+    private val now: () -> LocalDateTime = LocalDateTime::now,
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val onRecord: (CommandRecord) -> Unit = {},
+) {
+    suspend fun run(rawCommand: String): CommandRecord {
+        val startedAt = nowMillis()
+        val command = FastCommands.stripWakeName(rawCommand)
+        var loop: AgentLoop? = null
+        fun finish(record: CommandRecord): CommandRecord =
+            record.copy(startedAtMillis = startedAt, durationMillis = nowMillis() - startedAt).also(onRecord)
+
+        try {
+            if (command.isBlank()) {
+                return finish(CommandRecord(rawCommand, CommandRecord.Kind.NONE, Status.DONE, "네, 말씀하세요."))
+            }
+            val apps = AppIndex(device.installedApps())
+            FastCommands.parse(command, apps, now())?.let { fast ->
+                return finish(runFast(command, fast))
+            }
+            val client = llm() ?: return finish(
+                CommandRecord(
+                    command, CommandRecord.Kind.AGENT, Status.ERROR,
+                    "이 명령은 Claude가 필요한데 API 키가 아직 없습니다. 갤럭시 앱의 설정에서 키를 입력해 주세요.",
+                ),
+            )
+            val agent = AgentLoop(client, device, user, policy, config(), nowMillis).also { loop = it }
+            val out = agent.run(command, apps, now().format(NOW_FORMAT))
+            return finish(
+                CommandRecord(command, CommandRecord.Kind.AGENT, out.status, out.spoken, out.steps, out.usage, out.trace),
+            )
+        } catch (e: CancellationException) {
+            finish(agentRecord(command, loop, Status.CANCELLED, "", null))
+            throw e
+        } catch (e: LlmException) {
+            return finish(agentRecord(command, loop, Status.ERROR, e.spoken(), "${e.kind}: ${e.message}"))
+        } catch (e: Exception) {
+            return finish(
+                agentRecord(command, loop, Status.ERROR, "처리하는 중에 문제가 생겼습니다. 기록을 공유해 주시면 살펴보겠습니다.", e.toString()),
+            )
+        }
+    }
+
+    private fun agentRecord(command: String, loop: AgentLoop?, status: Status, spoken: String, error: String?) =
+        CommandRecord(
+            command,
+            if (loop != null) CommandRecord.Kind.AGENT else CommandRecord.Kind.NONE,
+            status, spoken,
+            loop?.stepsSoFar ?: 0, loop?.usageSoFar ?: Usage(), loop?.traceSoFar?.toList() ?: emptyList(),
+            error = error,
+        )
+
+    private suspend fun runFast(command: String, fast: FastCommand): CommandRecord {
+        val (ok, spoken) = when (fast) {
+            is FastCommand.OpenApp -> {
+                user.status("${fast.app.label} 여는 중")
+                val r = device.openApp(fast.app)
+                r.ok to if (r.ok) "${fast.app.label} 열었습니다." else "${fast.app.label} 앱을 열지 못했습니다."
+            }
+            is FastCommand.Press -> {
+                val r = device.press(fast.key)
+                r.ok to if (r.ok) "" else "${fast.key.label} 키를 누르지 못했습니다."
+            }
+            is FastCommand.Volume -> {
+                val r = device.setVolume(fast.change)
+                r.ok to if (r.ok) "" else "볼륨을 바꾸지 못했습니다."
+            }
+            is FastCommand.Flashlight -> {
+                val r = device.setFlashlight(fast.on)
+                r.ok to when {
+                    !r.ok -> "손전등을 조작하지 못했습니다."
+                    fast.on -> "손전등을 켰습니다."
+                    else -> "손전등을 껐습니다."
+                }
+            }
+            is FastCommand.SetAlarm -> {
+                val r = device.setAlarm(fast.hour, fast.minute)
+                r.ok to if (r.ok) "${fast.describe()} 알람을 맞췄습니다." else "알람을 맞추지 못했습니다. 시계 앱을 확인해 주세요."
+            }
+            is FastCommand.SetTimer -> {
+                val r = device.setTimer(fast.seconds)
+                r.ok to if (r.ok) "${fast.describe()} 타이머를 시작했습니다." else "타이머를 시작하지 못했습니다. 시계 앱을 확인해 주세요."
+            }
+            FastCommand.Stop -> true to ""
+        }
+        return CommandRecord(
+            command, CommandRecord.Kind.FAST, if (ok) Status.DONE else Status.ERROR, spoken,
+            steps = 1, trace = listOf(TraceStep(fast.toString(), ok, spoken)),
+        )
+    }
+
+    private companion object {
+        val NOW_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE a h시 m분", Locale.KOREAN)
+    }
+}

@@ -1,0 +1,263 @@
+package com.mslee.galaxyvoice.core.agent
+
+import com.mslee.galaxyvoice.core.action.AppEntry
+import com.mslee.galaxyvoice.core.action.AppIndex
+import com.mslee.galaxyvoice.core.action.AppMatch
+import com.mslee.galaxyvoice.core.action.Key
+import com.mslee.galaxyvoice.core.action.VolumeChange
+import java.time.LocalDateTime
+
+/** AI를 거치지 않고 바로 실행하는 명령. */
+sealed interface FastCommand {
+    data class OpenApp(val app: AppEntry) : FastCommand
+    data class Press(val key: Key) : FastCommand
+    data class Volume(val change: VolumeChange) : FastCommand
+    data class Flashlight(val on: Boolean) : FastCommand
+
+    /** @param tomorrow 울리는 때가 내일인지(안내 문장용). 시계 앱에는 시·분만 넘긴다. */
+    data class SetAlarm(val hour: Int, val minute: Int, val tomorrow: Boolean) : FastCommand {
+        fun describe(): String {
+            val ampm = if (hour < 12) "오전" else "오후"
+            val h12 = if (hour % 12 == 0) 12 else hour % 12
+            val min = if (minute == 0) "" else " ${minute}분"
+            return "${if (tomorrow) "내일 " else ""}$ampm ${h12}시$min"
+        }
+    }
+
+    data class SetTimer(val seconds: Int) : FastCommand {
+        fun describe(): String {
+            val h = seconds / 3600
+            val m = seconds % 3600 / 60
+            val s = seconds % 60
+            return listOfNotNull(
+                if (h > 0) "${h}시간" else null,
+                if (m > 0) "${m}분" else null,
+                if (s > 0) "${s}초" else null,
+            ).joinToString(" ")
+        }
+    }
+
+    data object Stop : FastCommand
+}
+
+/**
+ * 자주 쓰는 간단한 한국어 명령을 규칙으로 알아듣는다. 여기서 못 알아들은 말은 null을 돌려주고 AI가 맡는다.
+ * 확실할 때만 잡는 것이 원칙이다. 애매하면 AI에게 넘기는 편이 잘못 실행하는 것보다 낫다.
+ */
+object FastCommands {
+
+    fun parse(raw: String, apps: AppIndex, now: LocalDateTime): FastCommand? {
+        val text = clean(raw)
+        if (text.isEmpty()) return null
+        val tight = text.replace(" ", "")
+
+        if (STOP.matches(tight)) return FastCommand.Stop
+        if (BACK.matches(tight)) return FastCommand.Press(Key.BACK)
+        if (HOME.matches(tight)) return FastCommand.Press(Key.HOME)
+        if (RECENTS.matches(tight)) return FastCommand.Press(Key.RECENTS)
+        if (NOTIFICATIONS.matches(tight)) return FastCommand.Press(Key.NOTIFICATIONS)
+
+        if (VOLUME_MAX.matches(tight)) return FastCommand.Volume(VolumeChange.MAX)
+        if (VOLUME_UP.matches(tight)) return FastCommand.Volume(VolumeChange.UP)
+        if (VOLUME_DOWN.matches(tight)) return FastCommand.Volume(VolumeChange.DOWN)
+        if (UNMUTE.matches(tight)) return FastCommand.Volume(VolumeChange.UNMUTE)
+        if (MUTE.matches(tight)) return FastCommand.Volume(VolumeChange.MUTE)
+
+        FLASHLIGHT.matchEntire(tight)?.let { return FastCommand.Flashlight(on = it.groupValues[1] == "켜") }
+
+        if (text.contains("타이머")) parseTimer(text)?.let { return it }
+        if (text.contains("알람") || text.contains("깨워")) parseAlarm(text, now)?.let { return it }
+
+        return parseOpenApp(text, apps)
+    }
+
+    /**
+     * 앞에 붙은 호칭("갤럭시야, …")을 떼어 낸다. 호칭만 말했으면 빈 문자열.
+     * "갤럭시 스토어 열어줘"처럼 앱 이름의 일부일 수 있어, "야/아"나 쉼표가 붙은 경우만 호칭으로 본다.
+     */
+    fun stripWakeName(raw: String): String = raw.trim().replace(WAKE_NAME, "").trim()
+
+    private fun clean(raw: String): String =
+        stripWakeName(raw).replace(TRAILING_PUNCT, "").replace(SPACES, " ").trim()
+
+    // ---------- 타이머 ----------
+
+    private fun parseTimer(text: String): FastCommand? {
+        val m = TIMER.matchEntire(text) ?: return null
+        val (h, min, s) = m.destructured
+        if (h.isEmpty() && min.isEmpty() && s.isEmpty()) return null
+        val hours = if (h.isEmpty()) 0 else KoreanNumber.parse(h) ?: return null
+        val minutes = if (min.isEmpty()) 0 else KoreanNumber.parse(min) ?: return null
+        val seconds = if (s.isEmpty()) 0 else KoreanNumber.parse(s) ?: return null
+        val total = hours * 3600 + minutes * 60 + seconds
+        return if (total in 1..86_400) FastCommand.SetTimer(total) else null
+    }
+
+    // ---------- 알람 ----------
+
+    private fun parseAlarm(text: String, now: LocalDateTime): FastCommand? {
+        ALARM_RELATIVE.matchEntire(text)?.let { m ->
+            val n = KoreanNumber.parse(m.groupValues[1]) ?: return null
+            val minutes = if (m.groupValues[2] == "시간") n * 60 else n
+            if (minutes !in 1 until 24 * 60) return null
+            val at = now.plusMinutes(minutes.toLong() + if (now.second >= 30) 1 else 0)
+            return FastCommand.SetAlarm(at.hour, at.minute, tomorrow = at.toLocalDate() != now.toLocalDate())
+        }
+        val m = ALARM_ABSOLUTE.matchEntire(text) ?: ALARM_PREFIXED.matchEntire(text) ?: return null
+        val day = m.groupValues[1].ifEmpty { null }
+        val ampm = m.groupValues[2].ifEmpty { null }
+        val h = KoreanNumber.parse(m.groupValues[3]) ?: return null
+        val minute = when {
+            m.groupValues[5].isNotEmpty() -> 30
+            m.groupValues[4].isNotEmpty() -> KoreanNumber.parse(m.groupValues[4]) ?: return null
+            else -> 0
+        }
+        return resolveAlarm(day, ampm, h, minute, now)
+    }
+
+    private fun resolveAlarm(day: String?, ampm: String?, h: Int, minute: Int, now: LocalDateTime): FastCommand? {
+        if (minute !in 0..59 || day == "모레") return null
+        val hour: Int = when (ampm) {
+            "오전", "아침", "새벽" -> when (h) {
+                12 -> 0
+                in 1..11 -> h
+                else -> return null
+            }
+            "오후", "저녁", "낮", "점심" -> when (h) {
+                12 -> 12
+                in 1..11 -> h + 12
+                in 13..23 -> h
+                else -> return null
+            }
+            "밤" -> when (h) {
+                12 -> 0
+                in 1..4 -> h
+                in 5..11 -> h + 12
+                else -> return null
+            }
+            else -> when {
+                h == 24 -> 0
+                h == 0 || h in 13..23 -> h
+                h !in 1..12 -> return null
+                // "내일 7시"는 아침, "내일 3시"는 오후로 본다.
+                day == "내일" -> if (h == 12 || h in 5..11) h else h + 12
+                else -> nextOccurrence(h, minute, now)
+            }
+        }
+        val target = hour * 60 + minute
+        val current = now.hour * 60 + now.minute
+        // 시계 앱에는 날짜를 넘길 수 없고 "다음에 오는 그 시각"으로만 맞춰진다.
+        // 말한 날짜와 어긋나는 경우는 잘못 맞추지 않도록 AI에게 넘긴다.
+        return when (day) {
+            "오늘" -> if (target > current) FastCommand.SetAlarm(hour, minute, tomorrow = false) else null
+            "내일" -> if (target <= current) FastCommand.SetAlarm(hour, minute, tomorrow = true) else null
+            else -> FastCommand.SetAlarm(hour, minute, tomorrow = target <= current)
+        }
+    }
+
+    /** 오전/오후를 말하지 않았을 때: 지금부터 먼저 오는 쪽을 고른다. */
+    private fun nextOccurrence(h: Int, minute: Int, now: LocalDateTime): Int {
+        val current = now.hour * 60 + now.minute
+        fun wait(hour: Int): Int {
+            val d = (hour * 60 + minute - current + 1440) % 1440
+            return if (d == 0) 1440 else d
+        }
+        val am = h % 12
+        val pm = am + 12
+        return if (wait(am) <= wait(pm)) am else pm
+    }
+
+    // ---------- 앱 열기 ----------
+
+    private fun parseOpenApp(text: String, apps: AppIndex): FastCommand? {
+        val m = OPEN_APP.matchEntire(text) ?: return null
+        val name = m.groupValues[1].trim()
+        if (name.isEmpty()) return null
+        return (apps.find(name, strict = true) as? AppMatch.Found)?.let { FastCommand.OpenApp(it.app) }
+    }
+
+    // ---------- 규칙 ----------
+
+    /** 문장 끝의 부탁 말투. */
+    private const val P = "(?:줘|줘요|주세요|줄래|줄래요|주라|주십시오|봐|봐요|줘봐)?"
+    private const val NUM = "([0-9]+|[가-힣]+?)"
+    private const val ONUM = "(?:$NUM\\s*"
+
+    private val WAKE_NAME = Regex("^갤럭시(?:(?:야|아)[\\s,.!?~]*|[,.!?~]+\\s*|$)")
+    private val TRAILING_PUNCT = Regex("[.!?~…]+$")
+    private val SPACES = Regex("\\s+")
+
+    private val STOP = Regex("^(?:그만|그만해|그만둬|멈춰|정지|스톱|중지|중단|취소|취소해)$P$")
+    private val BACK = Regex("^(?:뒤로|이전)(?:화면)?(?:으로)?(?:가기?|이동)?(?:눌러|해)?$P$")
+    private val HOME = Regex("^(?:홈|홈화면|바탕화면|메인화면)(?:으로|로)?(?:가기?|이동|나가)?(?:해)?$P$")
+    private val RECENTS = Regex("^(?:최근앱|최근실행앱|최근사용앱|최근앱목록|멀티태스킹|열린앱)(?:을|를|들)?(?:보여|열어|띄워)?$P$")
+    private val NOTIFICATIONS = Regex("^(?:알림|알림창|알림패널|알림센터|알림목록)(?:을|를)?(?:좀)?(?:보여|열어|내려|띄워|확인해)$P$")
+
+    private const val VOL = "(?:볼륨|소리|음량)(?:을|를)?"
+    private const val LITTLE = "(?:좀|조금|더|조금더|좀더)?"
+    private val VOLUME_MAX = Regex("^$VOL(?:최대|최대로|제일크게|끝까지)(?:올려|키워|높여|해)?$P$")
+    private val VOLUME_UP = Regex("^$VOL$LITTLE(?:올려|높여|키워|크게|업)(?:해)?$P$")
+    private val VOLUME_DOWN = Regex("^$VOL$LITTLE(?:내려|낮춰|줄여|작게|다운)(?:해)?$P$")
+    private val MUTE = Regex("^(?:음소거|무음|소리꺼|소리끄기|볼륨꺼)(?:로)?(?:해)?$P$")
+    private val UNMUTE = Regex("^(?:음소거해제|음소거풀어|소리켜)(?:해)?$P$")
+    private val FLASHLIGHT = Regex("^(?:손전등|플래시|플래쉬|후레쉬|후레시|후래쉬|라이트)(?:을|를|좀)?(켜|꺼|끄)(?:기)?$P$")
+
+    private val TIMER = Regex(
+        "^(?:타이머\\s*)?${ONUM}시간)?\\s*${ONUM}분)?\\s*${ONUM}초)?\\s*(?:짜리|동안|으로|로)?\\s*(?:타이머)?\\s*(?:을|를)?" +
+            "\\s*(?:좀\\s*)?(?:맞춰|설정|시작|켜|해|걸어|재|돌려)?(?:해)?\\s*$P$",
+    )
+
+    private const val DAY = "(?:(오늘|내일|모레)\\s*)?"
+    private const val AMPM = "(?:(오전|오후|아침|저녁|밤|새벽|낮|점심)\\s*)?"
+    private const val HOUR_MIN = "$NUM\\s*시\\s*(?:$NUM\\s*분|(반))?"
+    private const val SET_VERB = "(?:맞춰|설정|해|울려|켜|걸어)"
+    private const val ALARM_TAIL = "\\s*(?:에|으로|로)?\\s*알람\\s*(?:을|를)?\\s*(?:좀\\s*)?$SET_VERB?(?:해)?\\s*$P"
+    private const val WAKE_TAIL = "\\s*(?:에)?\\s*(?:좀\\s*)?(?:나\\s*)?깨워\\s*$P"
+
+    private val ALARM_ABSOLUTE = Regex("^$DAY$AMPM$HOUR_MIN(?:$ALARM_TAIL|$WAKE_TAIL)$")
+    private val ALARM_PREFIXED = Regex("^알람\\s*(?:을|를)?\\s*$DAY$AMPM$HOUR_MIN\\s*(?:에|으로|로)?\\s*(?:좀\\s*)?$SET_VERB(?:해)?\\s*$P$")
+    private val ALARM_RELATIVE = Regex("^$NUM\\s*(시간|분)\\s*(?:뒤|후|있다가|있다|이따)(?:에)?(?:$ALARM_TAIL|$WAKE_TAIL)$")
+
+    private val OPEN_APP = Regex(
+        "^(.+?)\\s*(?:앱|어플|어플리케이션|애플리케이션)?\\s*(?:을|를|좀)?\\s*" +
+            "(?:열어|실행|켜|띄워|틀어|시작|오픈)(?:해|시켜)?\\s*$P$",
+    )
+}
+
+/** "7", "일곱", "삼십오" 같은 수 표현을 정수로 바꾼다. */
+object KoreanNumber {
+    private val NATIVE = mapOf(
+        "한" to 1, "하나" to 1, "두" to 2, "둘" to 2, "세" to 3, "셋" to 3, "네" to 4, "넷" to 4,
+        "다섯" to 5, "여섯" to 6, "일곱" to 7, "여덟" to 8, "아홉" to 9, "열" to 10,
+        "열한" to 11, "열하나" to 11, "열두" to 12, "열둘" to 12, "스물" to 20, "스무" to 20, "서른" to 30,
+    )
+    private val DIGIT = mapOf('일' to 1, '이' to 2, '삼' to 3, '사' to 4, '오' to 5, '육' to 6, '칠' to 7, '팔' to 8, '구' to 9)
+
+    fun parse(raw: String): Int? {
+        val s = raw.trim().replace(" ", "")
+        if (s.isEmpty()) return null
+        s.toIntOrNull()?.let { return it }
+        NATIVE[s]?.let { return it }
+        return parseSino(s)
+    }
+
+    /** 한자어 수(일, 십오, 삼십, 백이십 …). 999까지. */
+    private fun parseSino(s: String): Int? {
+        var total = 0
+        var pending = 0
+        var seen = false
+        for (c in s) {
+            when (c) {
+                '백' -> { total += (if (pending == 0) 1 else pending) * 100; pending = 0 }
+                '십' -> { total += (if (pending == 0) 1 else pending) * 10; pending = 0 }
+                else -> {
+                    val d = DIGIT[c] ?: return null
+                    if (pending != 0) return null
+                    pending = d
+                }
+            }
+            seen = true
+        }
+        return if (seen) total + pending else null
+    }
+}
