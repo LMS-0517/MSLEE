@@ -1,5 +1,6 @@
 package com.mslee.galaxyvoice.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
@@ -7,6 +8,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mslee.galaxyvoice.BuildConfig
 import com.mslee.galaxyvoice.R
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
+import com.mslee.galaxyvoice.core.voice.WakeSensitivity
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.data.EndWait
 import com.mslee.galaxyvoice.data.MicPath
@@ -16,6 +18,7 @@ import com.mslee.galaxyvoice.databinding.ActivitySettingsBinding
 import com.mslee.galaxyvoice.service.VoiceAccessibilityService
 import com.mslee.galaxyvoice.voice.SpeechOutput
 import com.mslee.galaxyvoice.voice.Tuning
+import com.mslee.galaxyvoice.voice.WakeModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -73,6 +76,26 @@ class SettingsActivity : AppCompatActivity() {
             preview.stop()
             scope.launch { preview.speak("안녕하세요. 갤럭시입니다. 무엇을 도와드릴까요?") }
         }
+        scope.launch { WakeModel.state.collect(::showWake) }
+        WakeModel.check(this)
+        binding.wakeDownload.setOnClickListener {
+            when (WakeModel.state.value) {
+                is WakeModel.State.Downloading -> WakeModel.cancel()
+                WakeModel.State.Ready -> askDeleteModel()
+                else -> askDownloadModel()
+            }
+        }
+        binding.switchWake.setOnCheckedChangeListener { view, on ->
+            val state = WakeModel.state.value
+            // 손으로 켰을 때만 묻는다(화면을 되살리며 값이 채워질 때는 묻지 않는다).
+            if (on && view.isPressed && (state == WakeModel.State.Missing || state is WakeModel.State.Failed)) askDownloadModel()
+        }
+        binding.wakeTest.setOnClickListener {
+            // 시험은 지금 고른 민감도로 한다.
+            settings.wakeSensitivity = wakeChoice()
+            VoiceAccessibilityService.instance?.wake?.refresh()
+            startActivity(Intent(this, WakeTestActivity::class.java))
+        }
         binding.save.setOnClickListener {
             save()
             Ui.toast(this, "저장했습니다.")
@@ -128,6 +151,53 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun wakeChoice() = when (binding.wakeGroup.checkedRadioButtonId) {
+        R.id.wakeStrict -> WakeSensitivity.STRICT
+        R.id.wakeLoose -> WakeSensitivity.LOOSE
+        else -> WakeSensitivity.NORMAL
+    }
+
+    private fun showWake(state: WakeModel.State) {
+        binding.wakeStatus.text = when (state) {
+            WakeModel.State.Missing -> "인식 모델: 아직 없습니다(약 72MB, 한 번만 내려받습니다)."
+            is WakeModel.State.Downloading -> "인식 모델: 내려받는 중 ${state.percent}% — 화면을 닫아도 계속 받습니다."
+            is WakeModel.State.Failed -> "인식 모델: 내려받지 못했습니다. ${state.message}"
+            WakeModel.State.Ready -> "인식 모델: 준비됨. " +
+                (VoiceAccessibilityService.instance?.wake?.status?.let { "지금 상태: $it" } ?: "접근성에서 ‘갤럭시’를 켜면 듣기 시작합니다.")
+        }
+        binding.wakeDownload.text = when (state) {
+            is WakeModel.State.Downloading -> "내려받기 멈춤"
+            WakeModel.State.Ready -> "모델 지우기"
+            is WakeModel.State.Failed -> "다시 내려받기"
+            WakeModel.State.Missing -> "인식 모델 내려받기"
+        }
+        binding.wakeTest.isEnabled = state == WakeModel.State.Ready
+    }
+
+    private fun askDownloadModel() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("인식 모델 내려받기")
+            .setMessage(
+                "‘갤럭시’를 폰 안에서 알아듣는 한국어 인식 모델(약 72MB)을 내려받습니다. 와이파이에서 받기를 권합니다. " +
+                    "받는 동안 다른 화면으로 가도 됩니다.",
+            )
+            .setPositiveButton("내려받기") { _, _ -> WakeModel.download(this) }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
+    private fun askDeleteModel() {
+        MaterialAlertDialogBuilder(this)
+            .setMessage("인식 모델을 폰에서 지울까요? 호출어 듣기가 꺼지고, 다시 쓰려면 새로 내려받아야 합니다.")
+            .setPositiveButton("지우기") { _, _ ->
+                binding.switchWake.isChecked = false
+                settings.wakeWord = false
+                WakeModel.delete(this)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun showKey() {
         binding.keyStatus.text = if (secure.hasApiKey) {
             "저장됨 (${secure.apiKeyHint() ?: "읽을 수 없음 — 다시 입력해 주세요"}). 이 폰에만 암호화해 보관합니다."
@@ -170,6 +240,14 @@ class SettingsActivity : AppCompatActivity() {
                 EndWait.NORMAL -> R.id.waitNormal
             },
         )
+        binding.switchWake.isChecked = settings.wakeWord
+        binding.wakeGroup.check(
+            when (settings.wakeSensitivity) {
+                WakeSensitivity.STRICT -> R.id.wakeStrict
+                WakeSensitivity.LOOSE -> R.id.wakeLoose
+                WakeSensitivity.NORMAL -> R.id.wakeNormal
+            },
+        )
         binding.switchTone.isChecked = settings.listenTone
         binding.dictionary.setText(settings.dictionary.joinToString("\n"))
         binding.rate.progress = progressOf(settings.ttsRate)
@@ -209,6 +287,8 @@ class SettingsActivity : AppCompatActivity() {
             R.id.waitLong -> EndWait.LONG
             else -> EndWait.NORMAL
         }
+        settings.wakeWord = binding.switchWake.isChecked
+        settings.wakeSensitivity = wakeChoice()
         settings.listenTone = binding.switchTone.isChecked
         settings.dictionary = binding.dictionary.text.toString().lines()
         settings.ttsRate = rateValue()

@@ -13,3 +13,6 @@ signing/
 .kotlin/
 .idea/
 *.iml
+# 호출어 엔진 파일은 scripts/fetch-wake-engine.sh로 받는다
+app/libs/*.aar
+app/src/main/assets/silero_vad.onnx

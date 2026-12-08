@@ -53,6 +53,86 @@
 
         <TextView
             style="@style/SectionTitle"
+            android:text="‘갤럭시’라고 불러서 시작 (호출어)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchWake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="‘갤럭시’라고 부르면 버튼 없이 듣기 시작" />
+
+        <TextView
+            android:id="@+id/wakeStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/wakeDownload"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="인식 모델 내려받기" />
+
+            <Button
+                android:id="@+id/wakeTest"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="호출어 시험" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="얼마나 너그럽게 알아들을지"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <RadioGroup
+            android:id="@+id/wakeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/wakeStrict"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="엄격하게" />
+
+            <RadioButton
+                android:id="@+id/wakeNormal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="보통" />
+
+            <RadioButton
+                android:id="@+id/wakeLoose"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="느슨하게" />
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="켜 두면 화면이 켜져 있고 잠금이 풀려 있는 동안 마이크를 계속 듣습니다(상태 표시줄에 초록색 마이크 점이 보입니다). 소리는 폰 안에서만 처리하고 저장하지 않으며, ‘갤럭시’로 시작하는 말을 들었을 때만 평소처럼 음성 인식으로 넘어갑니다. 처음 한 번 한국어 인식 모델(약 72MB)을 내려받아야 합니다. 배터리를 조금 더 쓰고, TV나 대화 속의 ‘갤럭시’에 깨어날 수 있습니다."
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="13sp" />
+
+        <TextView
+            style="@style/SectionTitle"
             android:text="모델" />
 
         <RadioGroup

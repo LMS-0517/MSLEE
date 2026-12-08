@@ -3,7 +3,7 @@
 
     <!-- Claude API 호출 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 음성 명령 듣기 -->
+    <!-- 음성 명령 듣기, 호출어("갤럭시") 듣기 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- "7시 알람 맞춰줘" 같은 빠른 명령 -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -56,6 +56,10 @@
             android:name=".ui.SettingsActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.WakeTestActivity"
+            android:exported="false" />
 
         <!-- 홈 버튼 길게 누르기: 화면 없이 듣기만 시작 -->
         <activity

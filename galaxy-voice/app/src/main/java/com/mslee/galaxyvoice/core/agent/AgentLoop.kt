@@ -83,6 +83,7 @@ class AgentLoop(
     /**
      * @param history 이어지는 대화라면 앞서 주고받은 말(오래된 것부터).
      * @param heardAlso 음성 인식기가 함께 준 다른 후보(이름을 잘못 들었을 때 참고용).
+     * @param byWake 호출어 뒤에 이어 말한 것을 폰 안의 작은 인식기로 받아 적은 명령인지(틀린 글자가 많을 수 있다).
      * @param soundWas 명령을 듣기 직전에 음악·영상 소리가 나고 있었는지. 듣는 동안에는 음악 앱이 잠깐 멈추므로,
      *   지금 조용하다고 해서 "재생 중이 아니다"라고 알리면 Claude가 재생 버튼을 눌러 오히려 멈추게 된다.
      */
@@ -93,6 +94,7 @@ class AgentLoop(
         history: List<Exchange> = emptyList(),
         heardAlso: List<String> = emptyList(),
         soundWas: Boolean = false,
+        byWake: Boolean = false,
     ): AgentOutcome {
         this.apps = apps
         soundHeld = soundWas
@@ -110,7 +112,7 @@ class AgentLoop(
         val session = llm.newSession(SystemPrompt.TEXT, ToolDefs.ALL)
         user.status("생각하는 중")
         var turn = session.start(
-            SystemPrompt.firstMessage(command, nowText, apps.labels(), screen.render(), history, heardAlso) +
+            SystemPrompt.firstMessage(command, nowText, apps.labels(), screen.render(), history, heardAlso, byWake) +
                 (if (soundWas && soundNow == false) SOUND_WAS else soundLine(soundNow)),
         )
         var errorsInRow = 0

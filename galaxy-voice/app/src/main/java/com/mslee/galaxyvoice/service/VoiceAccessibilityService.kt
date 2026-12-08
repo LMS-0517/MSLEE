@@ -25,6 +25,10 @@ class VoiceAccessibilityService : AccessibilityService() {
     lateinit var controller: VoiceController
         private set
 
+    /** "갤럭시" 호출어 듣기. 서비스가 다 켜지기 전에는 null. */
+    var wake: WakeControl? = null
+        private set
+
     /** 다른 앱 화면에 마지막으로 변화가 있었던 시각(화면이 잠잠해졌는지 판단하는 데 쓴다). */
     @Volatile
     var lastUiEventAt: Long = 0L
@@ -39,6 +43,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         overlay = OverlayController(this, settings)
         controller = VoiceController(this, settings)
         overlay.onBubbleTap = { controller.toggle() }
+        wake = WakeControl(this, settings)
         started = true
         applySettings()
         device.warmUp()
@@ -49,6 +54,7 @@ class VoiceAccessibilityService : AccessibilityService() {
     fun applySettings() {
         if (!started) return
         if (settings.showBubble) overlay.showBubble() else overlay.hideBubble()
+        wake?.refresh()
         try {
             val info = serviceInfo ?: return
             val hidden = AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
@@ -86,6 +92,8 @@ class VoiceAccessibilityService : AccessibilityService() {
         if (instance === this) instance = null
         if (!started) return
         started = false
+        wake?.shutdown()
+        wake = null
         controller.shutdown()
         overlay.destroy()
     }
