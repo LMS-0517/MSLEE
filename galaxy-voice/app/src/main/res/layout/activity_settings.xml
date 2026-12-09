@@ -406,6 +406,12 @@
             android:text="이어 듣기 (끝나면 버튼 없이 계속 말하기. 조용하면 끝)" />
 
         <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchUntilClosed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="‘종료’라고 할 때까지 계속 듣기 (조용해도, 오류가 나도 끝내지 않습니다. 버튼을 누르거나 화면을 꺼도 끝납니다)" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/switchFollowMusic"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

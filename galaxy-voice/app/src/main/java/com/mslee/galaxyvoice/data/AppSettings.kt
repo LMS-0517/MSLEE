@@ -115,6 +115,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean("follow_up", true)
         set(value) = prefs.edit { putBoolean("follow_up", value) }
 
+    /** 이어 듣기를 저절로 끝내지 않는다. ‘종료’라고 하거나 버튼을 누르거나 화면을 끌 때까지 계속 듣는다. */
+    var untilClosed: Boolean
+        get() = prefs.getBoolean("until_closed", true)
+        set(value) = prefs.edit { putBoolean("until_closed", value) }
+
     /** 자동 스크롤 간격(초). "더 빠르게"·"더 느리게"로 바꾼 값을 기억한다. */
     var scrollSeconds: Int
         get() = prefs.getInt("scroll_seconds", 5).coerceIn(1, 60)

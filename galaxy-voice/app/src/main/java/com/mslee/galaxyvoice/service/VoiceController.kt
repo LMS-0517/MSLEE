@@ -270,7 +270,12 @@ class VoiceController(
             if (wake != null) note("호출어로 깨어남: \"${wake.text}\"")
             refreshHints()
             // 부른 것이 아닌데 잘못 깨어났을 수도 있다. 그때 조용하면 안내 없이 물러난다.
-            when (val heard = listen("말씀하세요", probe = wake == null, tone = true)) {
+            var first = listen("말씀하세요", probe = wake == null, tone = true)
+            // 버튼으로 불렀으면 '종료'라고 할 때까지 기다린다. 호출어로 깨어났는데 조용하면 잘못 깨어난 것일 수 있어 물러난다.
+            if (wake == null && first is Result.Failed && settings.untilClosed && settings.followUp) {
+                first = keepWaiting(first, "말씀하세요", "듣는 중… 끝내려면 ‘종료’") ?: return
+            }
+            when (val heard = first) {
                 is Result.Heard -> polish(heard, "말씀하세요").also { alternatives = it.alternatives }.text
                 is Result.Failed -> {
                     if (wake != null && heard.reason == Reason.NO_SPEECH) {
@@ -311,19 +316,21 @@ class VoiceController(
             }
 
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
-            // 오류로 끝났으면 이어 듣지 않는다. 주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게 한다.
-            if (record.ignored) {
+            // '종료'라고 할 때까지 계속 듣기(keep)가 켜져 있으면 조용해도, 오류가 나도, 대화가 길어져도 끝내지 않는다.
+            // 꺼져 있으면 오류로 끝났을 때 이어 듣지 않는다(주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게).
+            val keep = typed == null && settings.followUp && settings.untilClosed
+            if (record.ignored && !keep) {
                 // 비서에게 한 말이 아니었다(혼잣말·주변 소리). 대꾸하지 않고 조용히 마친다.
                 overlay.showStatus("갤럭시", "저에게 하신 말씀이 아닌 것 같아 듣기를 마칩니다")
                 delay(1200)
                 return
             }
-            val continuing = typed == null && settings.followUp && record.status != Status.ERROR
+            val continuing = typed == null && settings.followUp && (keep || record.status != Status.ERROR)
             // 음악·영상이 나오는 중에 계속 들으면 그동안 소리가 멈춘다. 그때는 결과만 알리고 마친다.
             val nowPlaying = continuing && playing(musicBefore)
             val music = nowPlaying && !settings.followUpOverMusic
             musicBefore = nowPlaying
-            if (!continuing || music || ++turns >= MAX_TURNS || locked()) {
+            if (!continuing || music || (!keep && ++turns >= MAX_TURNS) || locked()) {
                 if (record.spoken.isBlank()) quietDone(record) else say(record.spoken)
                 if (music) {
                     overlay.showStatus("갤럭시", "음악이 나오는 동안은 듣기를 마칩니다. 더 시키려면 버튼을 눌러 주세요")
@@ -335,14 +342,15 @@ class VoiceController(
                 }
                 return
             }
-            history.addLast(Exchange(record.command, record.spoken))
+            // 주변 소리로 보고 넘긴 말은 대화에 넣지 않는다.
+            if (!record.ignored) history.addLast(Exchange(record.command, record.spoken))
             while (history.size > HISTORY_TURNS) history.removeFirst()
             command = ""
             refreshHints() // 화면이 바뀌었으니 새 버튼 이름을 알려 준다
             // 결과를 읽는 동안에도 듣는다. 다음 명령을 말하면 읽기를 멈추고 바로 받는다.
             // 조용하면(더 시킬 일이 없으면) 한 번 더 들어 보고 끝낸다.
             val nextTitle = "이어서 말씀하세요"
-            val nextHint = "듣는 중… 끝내려면 ‘그만’"
+            val nextHint = if (keep) "듣는 중… 끝내려면 ‘종료’" else "듣는 중… 끝내려면 ‘그만’"
             val keyboardBefore = device.keyboardShowing()
             var next = if (record.spoken.isBlank()) {
                 delay(300)
@@ -352,7 +360,15 @@ class VoiceController(
                     record.spoken, "갤럭시", record.spoken, nextTitle, nextHint, minStripWords = COMMAND_ECHO_WORDS,
                 )
             }
-            if (next is Result.Failed && next.reason == Reason.NO_SPEECH) {
+            if (keep) {
+                // 키보드가 올라와 있는 동안 들린 말은 사용자가 직접 치는 중에 난 소리일 수 있어 버리고 계속 듣는다.
+                while (true) {
+                    next = keepWaiting(next, nextTitle, nextHint) ?: return
+                    if (keyboardBefore || !device.keyboardShowing()) break
+                    note("이어 듣기: 키보드가 올라와 있어 들은 말을 버림 \"${(next as Result.Heard).text}\"")
+                    next = listen(nextTitle, hint = nextHint)
+                }
+            } else if (next is Result.Failed && next.reason == Reason.NO_SPEECH) {
                 note("이어 듣기: 조용해서 한 번 더 들음")
                 next = listen(nextTitle, hint = nextHint)
             }
@@ -521,6 +537,49 @@ class VoiceController(
         val spoken = settings.speak && speechOut.speak(text)
         // 소리로 읽지 못했으면 읽을 시간만큼 글자를 띄워 둔다.
         delay(if (spoken) 350 else (1500L + text.length * 70L).coerceAtMost(7000L))
+    }
+
+    /**
+     * '종료'라고 할 때까지 계속 듣기: 말이 들릴 때까지 다시 듣는다. 끝내는 것은 다음 경우뿐이다.
+     * 사용자가 버튼을 누름(이 일이 취소됨), 화면을 끄거나 잠금, 마이크 권한·인식 서비스가 없음,
+     * 인식 오류가 연달아 남, 배터리를 지키려고 [IDLE_LIMIT_MS] 동안 아무 말이 없음.
+     * @return 들은 말. 끝내야 하면 null(안내는 이미 했다).
+     */
+    private suspend fun keepWaiting(first: Result, title: String, hint: String): Result.Heard? {
+        var result = first
+        val since = android.os.SystemClock.elapsedRealtime()
+        var errors = 0
+        while (true) {
+            val failed = result as? Result.Failed ?: return result as Result.Heard
+            when {
+                failed.reason == Reason.NO_PERMISSION || failed.reason == Reason.UNAVAILABLE -> {
+                    reportListenFailure(failed)
+                    return null
+                }
+                !screenOn() || locked() -> return null
+                android.os.SystemClock.elapsedRealtime() - since > IDLE_LIMIT_MS -> {
+                    overlay.showStatus("갤럭시", "30분 동안 말씀이 없어 듣기를 마칩니다. 다시 부르려면 버튼을 눌러 주세요")
+                    delay(2000)
+                    return null
+                }
+                failed.reason == Reason.NO_SPEECH -> errors = 0
+                ++errors >= MAX_LISTEN_ERRORS -> {
+                    reportListenFailure(failed)
+                    return null
+                }
+                else -> {
+                    note("계속 듣기: 인식 오류 ${failed.reason} — 잠시 뒤 다시 들음")
+                    delay(LISTEN_RETRY_MS * errors)
+                }
+            }
+            result = listen(title, hint = hint)
+        }
+    }
+
+    private fun screenOn(): Boolean = try {
+        service.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+    } catch (e: Exception) {
+        true
     }
 
     private suspend fun reportListenFailure(failure: Result.Failed) {
@@ -885,6 +944,12 @@ class VoiceController(
 
     private companion object {
         const val QUIET_DONE_MS = 700L
+
+        /** 계속 듣기에서 아무 말 없이 이만큼 지나면 배터리를 지키려고 마친다. */
+        const val IDLE_LIMIT_MS = 30 * 60 * 1000L
+        /** 계속 듣기에서 인식 오류가 이만큼 연달아 나면 마친다(같은 오류로 계속 도는 것을 막는다). */
+        const val MAX_LISTEN_ERRORS = 5
+        const val LISTEN_RETRY_MS = 600L
         const val TAG = "GalaxyVoice"
         const val SILENT_TRIES = 2
 
