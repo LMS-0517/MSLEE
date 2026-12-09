@@ -272,7 +272,14 @@ class VoiceController(
             // 부른 것이 아닌데 잘못 깨어났을 수도 있다. 그때 조용하면 안내 없이 물러난다.
             var first = listen("말씀하세요", probe = wake == null, tone = true)
             // '종료'라고 할 때까지 계속 듣기가 켜져 있으면, 버튼으로 불렀든 호출어로 불렀든 말할 때까지 기다린다.
-            if (first is Result.Failed && settings.untilClosed && settings.followUp) {
+            // 다만 음악이나 연속 재생 중이면 기다리지 않는다. 마이크가 열려 있는 동안 음악이 멈춰 끊겨 들리기 때문이다.
+            if (first is Result.Failed && yieldsToMusic(musicBefore)) {
+                if (first.reason == Reason.NO_SPEECH) {
+                    overlay.showStatus("갤럭시", if (routine != null) "말씀이 없어 연속 재생을 이어 갑니다" else "말씀이 없어 듣기를 마칩니다")
+                    delay(900)
+                    return
+                }
+            } else if (first is Result.Failed && settings.untilClosed && settings.followUp) {
                 first = keepWaiting(first, "말씀하세요", "듣는 중… 끝내려면 ‘종료’") ?: return
             }
             when (val heard = first) {
@@ -318,7 +325,7 @@ class VoiceController(
             // 글자로 시킨 명령은 한 건으로 끝낸다. 말로 시작했으면 버튼을 다시 누르지 않아도 이어서 듣는다.
             // '종료'라고 할 때까지 계속 듣기(keep)가 켜져 있으면 조용해도, 오류가 나도, 대화가 길어져도 끝내지 않는다.
             // 꺼져 있으면 오류로 끝났을 때 이어 듣지 않는다(주변 소리를 명령으로 알아듣고 같은 오류를 되풀이하지 않게).
-            val keep = typed == null && settings.followUp && settings.untilClosed
+            val keep = typed == null && settings.followUp && settings.untilClosed && !yieldsToMusic(musicBefore)
             if (record.ignored && !keep) {
                 // 비서에게 한 말이 아니었다(혼잣말·주변 소리). 대꾸하지 않고 조용히 마친다.
                 overlay.showStatus("갤럭시", "저에게 하신 말씀이 아닌 것 같아 듣기를 마칩니다")
@@ -328,12 +335,17 @@ class VoiceController(
             val continuing = typed == null && settings.followUp && (keep || record.status != Status.ERROR)
             // 음악·영상이 나오는 중에 계속 들으면 그동안 소리가 멈춘다. 그때는 결과만 알리고 마친다.
             val nowPlaying = continuing && playing(musicBefore)
-            val music = nowPlaying && !settings.followUpOverMusic
+            // 연속 재생은 대화하는 동안 잠깐 멈춰 있다. 명령 한 건을 했으면 대화를 마쳐 다시 이어 가게 한다.
+            val music = continuing && (nowPlaying || routine != null) && !settings.followUpOverMusic
             musicBefore = nowPlaying
             if (!continuing || music || (!keep && ++turns >= MAX_TURNS) || locked()) {
                 if (record.spoken.isBlank()) quietDone(record) else say(record.spoken)
                 if (music) {
-                    overlay.showStatus("갤럭시", "음악이 나오는 동안은 듣기를 마칩니다. 더 시키려면 버튼을 눌러 주세요")
+                    overlay.showStatus(
+                        "갤럭시",
+                        if (routine != null) "연속 재생을 이어 갑니다. 더 시키려면 버튼을 눌러 주세요"
+                        else "음악이 나오는 동안은 듣기를 마칩니다. 더 시키려면 버튼을 눌러 주세요",
+                    )
                     delay(1500)
                 }
                 if (continuing && turns >= MAX_TURNS) {
@@ -586,6 +598,13 @@ class VoiceController(
             result = listen(title, hint = hint)
         }
     }
+
+    /**
+     * 음악이나 연속 재생 중이면 마이크를 오래 열어 두지 않는다. 마이크가 열려 있으면 폰이 음악을 멈추고,
+     * 연속 재생은 대화가 끝나야 다시 돌기 때문이다. 설정 > '음악이 나올 때도 이어 듣기'를 켜면 그래도 계속 듣는다.
+     */
+    private fun yieldsToMusic(musicBefore: Boolean): Boolean =
+        !settings.followUpOverMusic && (routine != null || musicBefore)
 
     private fun screenOn(): Boolean = try {
         service.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false

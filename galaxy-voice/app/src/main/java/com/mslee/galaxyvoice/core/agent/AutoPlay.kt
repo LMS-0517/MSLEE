@@ -1,5 +1,6 @@
 package com.mslee.galaxyvoice.core.agent
 
+import com.mslee.galaxyvoice.core.action.MediaAction
 import com.mslee.galaxyvoice.core.action.Device
 import com.mslee.galaxyvoice.core.action.Direction
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
@@ -65,7 +66,8 @@ class AutoPlay private constructor(
         var stuck = 0
         if (!tapCurrent) {
             // 이미 나오고 있는 곡이 끝나기를 기다린다. 듣느라 잠깐 멈췄던 소리가 돌아올 시간을 준다.
-            if (awaitSound(RESUME_WAIT_MS)) {
+            // 그래도 조용하면 재생 키를 한 번 보내 본다. 곡을 다시 누르면 처음부터 시작해 끊겨 들린다.
+            if (awaitSound(RESUME_WAIT_MS) || resumeByKey()) {
                 onTrack(this)
                 awaitEnd()?.let { return it }
             } else {
@@ -134,6 +136,14 @@ class AutoPlay private constructor(
         if (scrolledSinceTap) return -1
         return rows.indices.minByOrNull { abs(rows[it].top - current.top) }
             ?.takeIf { abs(rows[it].top - current.top) <= shape.height } ?: -1
+    }
+
+    private suspend fun resumeByKey(): Boolean {
+        if (device.audioPlaying() == null) return false
+        if (!device.media(MediaAction.PLAY).ok) return false
+        if (!awaitSound(RESUME_WAIT_MS)) return false
+        // 다른 앱의 소리가 돌아왔을 수 있다. 화면이 그대로일 때만 이어 간다.
+        return leftApp(device.snapshot()) == null
     }
 
     /** 소리가 날 때까지 기다린다. 그 시간 안에 나면 true. 소리 상태를 알 수 없는 폰이면 바로 false. */
