@@ -271,8 +271,8 @@ class VoiceController(
             refreshHints()
             // 부른 것이 아닌데 잘못 깨어났을 수도 있다. 그때 조용하면 안내 없이 물러난다.
             var first = listen("말씀하세요", probe = wake == null, tone = true)
-            // 버튼으로 불렀으면 '종료'라고 할 때까지 기다린다. 호출어로 깨어났는데 조용하면 잘못 깨어난 것일 수 있어 물러난다.
-            if (wake == null && first is Result.Failed && settings.untilClosed && settings.followUp) {
+            // '종료'라고 할 때까지 계속 듣기가 켜져 있으면, 버튼으로 불렀든 호출어로 불렀든 말할 때까지 기다린다.
+            if (first is Result.Failed && settings.untilClosed && settings.followUp) {
                 first = keepWaiting(first, "말씀하세요", "듣는 중… 끝내려면 ‘종료’") ?: return
             }
             when (val heard = first) {
@@ -541,18 +541,23 @@ class VoiceController(
 
     /**
      * '종료'라고 할 때까지 계속 듣기: 말이 들릴 때까지 다시 듣는다. 끝내는 것은 다음 경우뿐이다.
-     * 사용자가 버튼을 누름(이 일이 취소됨), 화면을 끄거나 잠금, 마이크 권한·인식 서비스가 없음,
-     * 인식 오류가 연달아 남, 배터리를 지키려고 [IDLE_LIMIT_MS] 동안 아무 말이 없음.
+     * 사용자가 버튼을 누름(이 일이 취소됨), 화면을 끄거나 잠금, 마이크 권한이 없음,
+     * 인식이 몇 분 동안 계속 바로 실패함, 배터리를 지키려고 [IDLE_LIMIT_MS] 동안 아무 말이 없음.
+     *
+     * 어떤 폰의 인식기는 조용할 때 '못 들음' 대신 오류를 낸다. 마이크를 한동안 열어 두었다가 난 오류는
+     * 조용했던 것으로 보고 세지 않는다. 열자마자 난 오류만 진짜 오류로 세고, 점점 길게 쉬었다가 다시 듣는다.
      * @return 들은 말. 끝내야 하면 null(안내는 이미 했다).
      */
     private suspend fun keepWaiting(first: Result, title: String, hint: String): Result.Heard? {
         var result = first
         val since = android.os.SystemClock.elapsedRealtime()
+        var lastStart = since - LONG_LISTEN_MS // 첫 결과는 얼마나 들었는지 모르니 조용했던 것으로 본다
         var errors = 0
         while (true) {
             val failed = result as? Result.Failed ?: return result as Result.Heard
+            val listened = android.os.SystemClock.elapsedRealtime() - lastStart
             when {
-                failed.reason == Reason.NO_PERMISSION || failed.reason == Reason.UNAVAILABLE -> {
+                failed.reason == Reason.NO_PERMISSION -> {
                     reportListenFailure(failed)
                     return null
                 }
@@ -562,16 +567,22 @@ class VoiceController(
                     delay(2000)
                     return null
                 }
-                failed.reason == Reason.NO_SPEECH -> errors = 0
+                // 말이 없었다. 마이크를 한동안 열어 두었다가 난 오류도 같은 것으로 본다.
+                failed.reason == Reason.NO_SPEECH || listened >= LONG_LISTEN_MS -> {
+                    errors = 0
+                    if (listened < QUICK_LISTEN_MS) delay(QUICK_LISTEN_MS - listened) // 바로 끝나는 인식기가 쉴 새 없이 돌지 않게
+                }
                 ++errors >= MAX_LISTEN_ERRORS -> {
                     reportListenFailure(failed)
                     return null
                 }
                 else -> {
-                    note("계속 듣기: 인식 오류 ${failed.reason} — 잠시 뒤 다시 들음")
-                    delay(LISTEN_RETRY_MS * errors)
+                    note("계속 듣기: 인식 오류 ${failed.reason}(${failed.via}) — 잠시 뒤 다시 들음")
+                    if (errors >= 3) overlay.showStatus(title, "음성 인식을 다시 연결하는 중…")
+                    delay(minOf(LISTEN_RETRY_MS * errors, MAX_RETRY_GAP_MS))
                 }
             }
+            lastStart = android.os.SystemClock.elapsedRealtime()
             result = listen(title, hint = hint)
         }
     }
@@ -947,9 +958,14 @@ class VoiceController(
 
         /** 계속 듣기에서 아무 말 없이 이만큼 지나면 배터리를 지키려고 마친다. */
         const val IDLE_LIMIT_MS = 30 * 60 * 1000L
-        /** 계속 듣기에서 인식 오류가 이만큼 연달아 나면 마친다(같은 오류로 계속 도는 것을 막는다). */
-        const val MAX_LISTEN_ERRORS = 5
+        /** 계속 듣기에서 마이크를 열자마자 나는 오류가 이만큼 연달아 나면 마친다(쉬는 시간이 늘어나 몇 분쯤). */
+        const val MAX_LISTEN_ERRORS = 30
         const val LISTEN_RETRY_MS = 600L
+        const val MAX_RETRY_GAP_MS = 8000L
+        /** 이만큼 넘게 듣다가 끝났으면(오류여도) 말이 없었던 것으로 본다. */
+        const val LONG_LISTEN_MS = 3000L
+        /** 듣기 한 번이 이보다 짧게 끝나면 다시 듣기 전에 이만큼은 쉰다. */
+        const val QUICK_LISTEN_MS = 800L
         const val TAG = "GalaxyVoice"
         const val SILENT_TRIES = 2
 
