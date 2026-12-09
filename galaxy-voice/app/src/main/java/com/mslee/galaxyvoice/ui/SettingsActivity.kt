@@ -261,6 +261,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.switchBubble.isChecked = settings.showBubble
         binding.switchSpeak.isChecked = settings.speak
         binding.switchFollowUp.isChecked = settings.followUp
+        binding.switchUntilClosed.isChecked = settings.untilClosed
         binding.switchBargeIn.isChecked = settings.bargeIn
         binding.switchFollowMusic.isChecked = settings.followUpOverMusic
         binding.switchHidden.isChecked = settings.includeHidden
@@ -302,6 +303,7 @@ class SettingsActivity : AppCompatActivity() {
         settings.showBubble = binding.switchBubble.isChecked
         settings.speak = binding.switchSpeak.isChecked
         settings.followUp = binding.switchFollowUp.isChecked
+        settings.untilClosed = binding.switchUntilClosed.isChecked
         settings.bargeIn = binding.switchBargeIn.isChecked
         settings.followUpOverMusic = binding.switchFollowMusic.isChecked
         settings.includeHidden = binding.switchHidden.isChecked
