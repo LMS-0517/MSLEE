@@ -16,8 +16,8 @@ android {
         applicationId = "com.mslee.galaxyvoice"
         minSdk = 30
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.1.10"
         // 호출어 엔진(네이티브 라이브러리)은 폰에서 쓰는 ARM용만 넣는다. 에뮬레이터용(x86)을 빼면 APK가 절반이 된다.
         ndk { abiFilters += setOf("arm64-v8a", "armeabi-v7a") }
     }

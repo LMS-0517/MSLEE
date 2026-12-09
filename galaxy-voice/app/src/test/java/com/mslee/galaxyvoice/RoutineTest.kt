@@ -103,7 +103,8 @@ class AutoPlayTest {
         val phone = phone() // 소리가 돌아오지 않는다
         val auto = AutoPlay.create(phone, SafetyPolicy(), page1, play(page1, "Et Je Danse"), 0, playingNow = true)!!
         auto.run()
-        assertEquals(listOf("tap:재생 Et Je Danse", "tap:재생 WONDER"), phone.actions.take(2))
+        // 재생 키를 먼저 보내 보고, 그래도 조용하면 그 곡을 다시 누른다.
+        assertEquals(listOf("media:play", "tap:재생 Et Je Danse", "tap:재생 WONDER"), phone.actions.take(3))
     }
 
     @Test
@@ -140,6 +141,20 @@ class AutoPlayTest {
         advanceTimeBy(8_000)
         again.cancel()
         assertEquals(listOf("tap:재생 Rocky", "tap:재생 Et Je Danse"), phone.actions.take(2))
+    }
+
+    @Test
+    fun `멈춘 곡은 처음부터 다시 누르지 않고 재생 키로 잇는다`() = runTest {
+        val phone = FakePhone(mapOf("page1" to page1), "page1") { action ->
+            if (action == "media:play") soundPolls = 4
+            null
+        }.apply { soundPolls = 0 }
+        val auto = AutoPlay.create(phone, SafetyPolicy(), page1, play(page1, "Rocky"), 0, playingNow = true)!!
+        val job = launch { auto.run() }
+        advanceTimeBy(9_000)
+        job.cancel()
+        assertEquals(listOf("media:play"), phone.actions.take(1))
+        assertTrue("tap:재생 Rocky" !in phone.actions)
     }
 
     @Test
