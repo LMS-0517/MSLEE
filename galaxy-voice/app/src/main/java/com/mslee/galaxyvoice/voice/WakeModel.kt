@@ -21,6 +21,7 @@ object WakeModel {
         data object Missing : State
         data class Downloading(val percent: Int) : State
         data class Failed(val message: String) : State
+        data object Deleting : State
         data object Ready : State
     }
 
@@ -80,13 +81,14 @@ object WakeModel {
 
     /** 모델 파일을 지운다. 듣기는 부른 쪽에서 먼저 멈춰 둔다. */
     fun delete(context: Context) {
-        cancel = true
+        if (mutable.value != State.Ready) return
+        val previous = job
         val store = WakeListener.modelStore(context)
         // 준비 안 됨으로 먼저 알려 호출어 듣기가 멈추게 한다. 엔진은 듣기가 멈춘 뒤에야 내려놓을 수 있다.
         store.invalidate()
-        mutable.value = State.Missing
-        scope.launch {
-            job?.join()
+        mutable.value = State.Deleting
+        job = scope.launch {
+            previous?.join()
             WakeListener.dropEngine()
             store.delete()
             mutable.value = State.Missing

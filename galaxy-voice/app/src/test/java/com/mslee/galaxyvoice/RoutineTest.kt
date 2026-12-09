@@ -176,6 +176,25 @@ class AutoPlayTest {
     }
 
     @Test
+    fun `같은 가수의 다른 곡도 한 번씩 순서대로 재생한다`() = runTest {
+        val album = list(row(0, "첫 곡", "같은 가수"), row(1, "둘째 곡", "같은 가수"), row(2, "셋째 곡", "같은 가수"))
+        val phone = FakePhone(mapOf("album" to album), "album") { action ->
+            if (action.startsWith("tap:")) soundPolls = 4
+            null
+        }.apply { soundPolls = 0 }
+        AutoPlay.create(phone, SafetyPolicy(), album, play(album, "첫 곡"), 0, false)!!.run()
+        assertEquals(listOf("tap:재생 첫 곡", "tap:재생 둘째 곡", "tap:재생 셋째 곡"), phone.actions.filter { it.startsWith("tap:") })
+    }
+
+    @Test
+    fun `재시도 전에 목록이 바뀌면 같은 위치의 다른 버튼을 누르지 않는다`() = runTest {
+        val phone = FakePhone(mapOf("page1" to page1, "page2" to page2), "page1") { "page2" }
+            .apply { soundPolls = 0 }
+        AutoPlay.create(phone, SafetyPolicy(), page1, play(page1, "Rocky"), 0, false)!!.run()
+        assertEquals(listOf("tap:재생 Rocky"), phone.actions)
+    }
+
+    @Test
     fun `차례로 누를 목록이 아니면 만들지 않는다`() {
         val phone = phone()
         assertNull(AutoPlay.create(phone, SafetyPolicy(), page1, page1.elements.first { it.label == "검색" }, 0, false))

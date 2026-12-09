@@ -102,9 +102,14 @@ class AutoPlay private constructor(
             device.awaitSettle()
             if (device.audioPlaying() != null && !awaitSound(START_WAIT_MS)) {
                 // 눌렸다고 하고 소리가 안 난다. 그 자리를 직접 터치해 한 번 더 눌러 본다.
-                val again = device.snapshot().takeIf { leftApp(it) == null }
-                    ?.elements?.filter(shape::matches)?.minByOrNull { abs(it.node.bounds.top - target.node.bounds.top) }
-                if (again != null) device.tap(again, touch = true)
+                val fresh = device.snapshot()
+                leftApp(fresh)?.let { return it }
+                val again = fresh.findSame(target)
+                    ?: return "재생 버튼이 바뀌어 연속 재생을 마칩니다."
+                if (policy.checkTap(again, fresh, null) != Verdict.Allow) return "확인이 필요한 버튼이 있어 연속 재생을 마칩니다."
+                val retryRow = wordsOf(fresh, again, shape)
+                if (retryRow != current.words) return "재생 목록이 바뀌어 연속 재생을 마칩니다."
+                device.tap(again, touch = true)
                 if (!awaitSound(START_WAIT_MS)) {
                     if (++misses >= MAX_MISSES) return "재생이 시작되지 않아 연속 재생을 마칩니다."
                     continue
@@ -212,7 +217,7 @@ class AutoPlay private constructor(
         private fun alike(a: Set<String>, b: Set<String>): Boolean {
             if (a.isEmpty() || b.isEmpty()) return false
             val shared = a.count { it in b }
-            return shared > 0 && shared * 2 >= minOf(a.size, b.size)
+            return shared > 0 && shared * 2 > maxOf(a.size, b.size)
         }
     }
 

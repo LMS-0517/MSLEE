@@ -42,7 +42,9 @@ class SettingsActivity : AppCompatActivity() {
     private var voiceLabel: String? = null
 
     /** '들어 보기'용. 저장하지 않은 속도·높낮이·목소리로 읽는다. */
-    private val preview by lazy { SpeechOutput(this) { Tuning(rateValue(), pitchValue(), voice) } }
+    private val previewEngine = lazy { SpeechOutput(this) { Tuning(rateValue(), pitchValue(), voice) } }
+
+    private val preview by previewEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,7 +54,12 @@ class SettingsActivity : AppCompatActivity() {
         settings = AppSettings(this)
         secure = SecureStore(this)
 
-        if (savedInstanceState == null) load()
+        if (savedInstanceState == null) {
+            load()
+        } else {
+            voice = if (savedInstanceState.containsKey("ttsVoice")) savedInstanceState.getString("ttsVoice") else settings.ttsVoice
+            voiceLabel = savedInstanceState.getString("ttsVoiceLabel")
+        }
         showKey()
         binding.version.text = "버전 ${BuildConfig.VERSION_NAME}"
 
@@ -108,9 +115,15 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("ttsVoice", voice)
+        outState.putString("ttsVoiceLabel", voiceLabel)
+    }
+
     override fun onDestroy() {
         scope.cancel()
-        preview.shutdown()
+        if (previewEngine.isInitialized()) preview.shutdown()
         super.onDestroy()
     }
 
@@ -164,14 +177,17 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showWake(state: WakeModel.State) {
         binding.wakeStatus.text = when (state) {
+            WakeModel.State.Deleting -> "인식 모델을 지우고 있습니다."
             WakeModel.State.Missing -> "인식 모델: 아직 없습니다(약 72MB, 한 번만 내려받습니다)."
             is WakeModel.State.Downloading -> "인식 모델: 내려받는 중 ${state.percent}% — 화면을 닫아도 계속 받습니다."
             is WakeModel.State.Failed -> "인식 모델: 내려받지 못했습니다. ${state.message}"
             WakeModel.State.Ready -> "인식 모델: 준비됨. " +
                 (VoiceAccessibilityService.instance?.wake?.status?.let { "지금 상태: $it" } ?: "접근성에서 ‘갤럭시’를 켜면 듣기 시작합니다.")
         }
+        binding.wakeDownload.isEnabled = state != WakeModel.State.Deleting
         binding.wakeDownload.text = when (state) {
             is WakeModel.State.Downloading -> "내려받기 멈춤"
+            WakeModel.State.Deleting -> "모델 지우는 중"
             WakeModel.State.Ready -> "모델 지우기"
             is WakeModel.State.Failed -> "다시 내려받기"
             WakeModel.State.Missing -> "인식 모델 내려받기"

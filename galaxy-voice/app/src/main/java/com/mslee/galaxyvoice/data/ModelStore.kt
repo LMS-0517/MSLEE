@@ -72,6 +72,7 @@ class ModelStore(
             val had = part.length()
             try {
                 pull(item, part, before, onProgress, cancelled)
+                if (part.length() < item.bytes) throw IOException("모델 파일을 끝까지 받지 못했습니다(${item.name}).")
             } catch (e: IOException) {
                 if (e.message == CANCELLED) throw e
                 // 조금이라도 더 받았으면 이어서 받는다. 제자리걸음이 이어지면 그만둔다.

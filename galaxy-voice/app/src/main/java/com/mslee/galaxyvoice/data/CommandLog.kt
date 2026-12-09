@@ -5,6 +5,8 @@ import com.mslee.galaxyvoice.core.agent.CommandRecord
 import com.mslee.galaxyvoice.core.agent.Status
 import com.mslee.galaxyvoice.core.agent.TraceStep
 import com.mslee.galaxyvoice.core.agent.Usage
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,13 +22,13 @@ class CommandLog(context: Context, private val max: Int = 30) {
         val list = load()
         list.add(0, entry)
         save(list.take(max))
+        revision.value += 1
     }
 
     fun all(): List<LogEntry> = synchronized(LOCK) { load() }
 
     fun clear() = synchronized(LOCK) {
-        file.delete()
-        Unit
+        if (file.delete()) revision.value += 1
     }
 
     private fun load(): MutableList<LogEntry> {
@@ -108,8 +110,11 @@ class CommandLog(context: Context, private val max: Int = 30) {
         return LogEntry(record, if (o.isNull("model")) null else o.optString("model"))
     }
 
-    private companion object {
+    companion object {
+        private val revision = MutableStateFlow(0L)
+        val changes = revision.asStateFlow()
+
         /** 서비스와 화면이 같은 파일을 쓰므로 인스턴스가 아니라 전체에 하나만 둔다. */
-        val LOCK = Any()
+        private val LOCK = Any()
     }
 }

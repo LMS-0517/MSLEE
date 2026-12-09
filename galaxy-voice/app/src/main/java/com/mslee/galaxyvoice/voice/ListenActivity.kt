@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 /** 서비스가 듣기 화면에 일을 맡기고 결과를 돌려받는 창구. */
 object ListenBroker {
     class Request(val options: SpeechInput.Options) {
+        val resumed = CompletableDeferred<Unit>()
         val result = CompletableDeferred<SpeechInput.Result>()
     }
 
@@ -65,6 +66,7 @@ class ListenActivity : Activity() {
         val req = request ?: return
         if (started) return
         started = true
+        req.resumed.complete(Unit)
         // 듣다가 난 오류가 앱 전체(접근성 서비스)를 끄지 않게 받아서, 실패로 돌려주고 화면을 닫는다.
         val guard = CoroutineExceptionHandler { _, e ->
             req.result.complete(SpeechInput.Result.Failed(SpeechInput.Reason.ERROR, via = "듣기 화면 오류: ${e.javaClass.simpleName}"))
@@ -86,6 +88,7 @@ class ListenActivity : Activity() {
     override fun onDestroy() {
         job?.cancel()
         request?.result?.complete(SpeechInput.Result.Failed(SpeechInput.Reason.ERROR, via = "듣기 화면이 닫힘"))
+        request?.resumed?.complete(Unit)
         ListenBroker.detach(this)
         super.onDestroy()
     }
