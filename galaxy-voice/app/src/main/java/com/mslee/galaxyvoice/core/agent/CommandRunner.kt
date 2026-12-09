@@ -120,7 +120,8 @@ class CommandRunner(
             val spoken = when {
                 ignored -> ""
                 shrugged -> "무슨 말씀인지 잘 알아듣지 못했습니다. 다시 한번 말씀해 주세요."
-                else -> out.spoken
+                // 시킨 일이 잘 됐으면 말없이 넘어간다. (완료) 뒤에 덧붙인 말이 있으면 그것만 읽는다.
+                else -> quietWhenDone(out.spoken)
             }
             return finish(
                 CommandRecord(
@@ -154,7 +155,7 @@ class CommandRunner(
             is FastCommand.OpenApp -> {
                 user.status("${fast.app.label} 여는 중")
                 val r = device.openApp(fast.app)
-                r.ok to if (r.ok) "${fast.app.label} 열었습니다." else "${fast.app.label} 앱을 열지 못했습니다."
+                r.ok to if (r.ok) "" else "${fast.app.label} 앱을 열지 못했습니다."
             }
             is FastCommand.Press -> {
                 val r = device.press(fast.key)
@@ -166,11 +167,7 @@ class CommandRunner(
             }
             is FastCommand.Flashlight -> {
                 val r = device.setFlashlight(fast.on)
-                r.ok to when {
-                    !r.ok -> "손전등을 조작하지 못했습니다."
-                    fast.on -> "손전등을 켰습니다."
-                    else -> "손전등을 껐습니다."
-                }
+                r.ok to if (r.ok) "" else "손전등을 조작하지 못했습니다."
             }
             is FastCommand.Media -> {
                 val r = device.media(fast.action)
@@ -183,16 +180,16 @@ class CommandRunner(
                 when {
                     screen.blocked -> false to "이 앱은 안전을 위해 조작하지 않습니다."
                     !startRoutine(routine) -> false to "지금은 자동 스크롤을 할 수 없습니다."
-                    else -> true to "자동 스크롤을 시작합니다. 그만, 더 빠르게, 더 느리게라고 말씀하시면 됩니다."
+                    else -> true to "자동 스크롤을 시작합니다."
                 }
             }
             is FastCommand.SetAlarm -> {
                 val r = device.setAlarm(fast.hour, fast.minute)
-                r.ok to if (r.ok) "${fast.describe()} 알람을 맞췄습니다." else "알람을 맞추지 못했습니다. 시계 앱을 확인해 주세요."
+                r.ok to if (r.ok) "${fast.describe()} 알람." else "알람을 맞추지 못했습니다. 시계 앱을 확인해 주세요."
             }
             is FastCommand.SetTimer -> {
                 val r = device.setTimer(fast.seconds)
-                r.ok to if (r.ok) "${fast.describe()} 타이머를 시작했습니다." else "타이머를 시작하지 못했습니다. 시계 앱을 확인해 주세요."
+                r.ok to if (r.ok) "${fast.describe()} 타이머." else "타이머를 시작하지 못했습니다. 시계 앱을 확인해 주세요."
             }
             FastCommand.Stop -> true to ""
             is FastCommand.TapLabel -> false to "" // run()에서 따로 처리한다
@@ -231,13 +228,20 @@ class CommandRunner(
         user.status("\"$name\" 누르는 중")
         val r = device.tap(target)
         return if (r.ok) {
-            record(true, "눌렀습니다.", "\"${target.label.take(30)}\" 눌렀습니다.")
+            record(true, "", "\"${target.label.take(30)}\" 눌렀습니다.")
         } else {
             record(false, "‘$name’ 버튼을 누르지 못했습니다.", r.detail)
         }
     }
 
     private companion object {
+        /** (완료)만 있으면 빈 답(말없이 넘어감), (완료) 뒤에 덧붙인 말이 있으면 그 말만. */
+        fun quietWhenDone(spoken: String): String {
+            if (!spoken.contains(SystemPrompt.DONE)) return spoken
+            val rest = spoken.replace(SystemPrompt.DONE, "").trim()
+            return if (rest.all { it == '.' || it.isWhitespace() }) "" else rest
+        }
+
         /** Claude에게 함께 알려 주는 다른 후보 수. */
         const val MAX_HEARD_ALSO = 3
         val NOW_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy년 M월 d일 EEEE a h시 m분", Locale.KOREAN)
