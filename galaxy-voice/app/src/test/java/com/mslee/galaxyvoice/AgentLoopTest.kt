@@ -394,19 +394,34 @@ class CommandRunnerTest {
         val records = ArrayList<CommandRecord>()
         val r = runner(phone, noLlm, records = records)
 
-        assertEquals("카카오톡 열었습니다.", r.run("카톡 열어줘").spoken)
+        assertEquals("", r.run("카톡 열어줘").spoken) // 시킨 일이 잘 되면 말하지 않는다
         assertEquals("", r.run("뒤로").spoken)
         assertEquals("", r.run("볼륨 올려줘").spoken)
-        assertEquals("손전등을 켰습니다.", r.run("손전등 켜줘").spoken)
-        assertEquals("오후 7시 알람을 맞췄습니다.", r.run("7시 알람 맞춰줘").spoken)
-        assertEquals("내일 오전 7시 30분 알람을 맞췄습니다.", r.run("내일 아침 7시 반에 깨워줘").spoken)
-        assertEquals("5분 타이머를 시작했습니다.", r.run("갤럭시야, 5분 타이머 맞춰줘").spoken)
+        assertEquals("", r.run("손전등 켜줘").spoken)
+        assertEquals("오후 7시 알람.", r.run("7시 알람 맞춰줘").spoken) // 시각은 짧게 알려 준다
+        assertEquals("내일 오전 7시 30분 알람.", r.run("내일 아침 7시 반에 깨워줘").spoken)
+        assertEquals("5분 타이머.", r.run("갤럭시야, 5분 타이머 맞춰줘").spoken)
         assertEquals(
             listOf("open:com.kakao.talk", "press:back", "volume:UP", "flash:true", "alarm:19:0", "alarm:7:30", "timer:300"),
             phone.actions,
         )
         assertEquals(7, records.size)
         assertTrue(records.all { it.kind == CommandRecord.Kind.FAST && it.status == Status.DONE })
+    }
+
+    @Test
+    fun `시킨 일은 말없이 끝내고 질문에는 답한다`() = runTest {
+        // Claude가 (완료)라고만 답하면 말하지 않는다.
+        val done = runner(phone(), { FakeLlm(listOf(say("(완료)"))) }).run("유튜브에서 아이유 틀어줘")
+        assertEquals(Status.DONE, done.status)
+        assertEquals("", done.spoken)
+        // 꼭 알릴 것을 덧붙였으면 그것만 읽는다.
+        val note = runner(phone(), { FakeLlm(listOf(say("(완료) 김과장이 두 명이라 김민수 과장에게 보냈습니다."))) })
+            .run("김과장한테 보내줘")
+        assertEquals("김과장이 두 명이라 김민수 과장에게 보냈습니다.", note.spoken)
+        // 질문에 대한 답은 그대로 읽는다.
+        val answer = runner(phone(), { FakeLlm(listOf(say("지금 화면은 카카오톡 채팅 목록입니다."))) }).run("지금 화면 뭐야")
+        assertEquals("지금 화면은 카카오톡 채팅 목록입니다.", answer.spoken)
     }
 
     @Test

@@ -306,7 +306,7 @@ class VoiceController(
             byWake = false
             if (routine != null && routine !== routineBefore) {
                 // 방금 연속 재생·자동 스크롤을 맡았다. 결과만 알리고 대화를 마쳐야 그 일이 시작된다.
-                if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+                if (record.spoken.isBlank()) quietDone(record) else say(record.spoken)
                 return
             }
 
@@ -324,7 +324,7 @@ class VoiceController(
             val music = nowPlaying && !settings.followUpOverMusic
             musicBefore = nowPlaying
             if (!continuing || music || ++turns >= MAX_TURNS || locked()) {
-                if (record.spoken.isBlank()) delay(300) else say(record.spoken)
+                if (record.spoken.isBlank()) quietDone(record) else say(record.spoken)
                 if (music) {
                     overlay.showStatus("갤럭시", "음악이 나오는 동안은 듣기를 마칩니다. 더 시키려면 버튼을 눌러 주세요")
                     delay(1500)
@@ -506,6 +506,16 @@ class VoiceController(
     }
 
     /** 화면 위에 글로 보여 주고, 설정이 켜져 있으면 소리 내어 읽는다. */
+    /** 말없이 끝난 명령. 잘 됐으면 상태창에 '완료'만 잠깐 보여 준다. */
+    private suspend fun quietDone(record: CommandRecord) {
+        if (record.status == Status.DONE) {
+            overlay.showStatus("완료", null)
+            delay(QUIET_DONE_MS)
+        } else {
+            delay(300)
+        }
+    }
+
     private suspend fun say(text: String) {
         overlay.showStatus("갤럭시", text)
         val spoken = settings.speak && speechOut.speak(text)
@@ -874,6 +884,7 @@ class VoiceController(
     }
 
     private companion object {
+        const val QUIET_DONE_MS = 700L
         const val TAG = "GalaxyVoice"
         const val SILENT_TRIES = 2
 
