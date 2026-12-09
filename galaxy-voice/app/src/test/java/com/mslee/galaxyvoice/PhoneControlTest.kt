@@ -15,6 +15,7 @@ import com.mslee.galaxyvoice.core.agent.FastCommands
 import com.mslee.galaxyvoice.core.agent.Status
 import com.mslee.galaxyvoice.core.agent.ToolDefs
 import com.mslee.galaxyvoice.core.safety.SafetyPolicy
+import com.mslee.galaxyvoice.core.screen.Bounds
 import com.mslee.galaxyvoice.core.screen.ScreenSnapshot
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -173,6 +174,91 @@ class PhoneControlTest {
         assertEquals("media next", out.trace.first().action)
         assertTrue(llm.tools.any { it.name == ToolDefs.MEDIA } && llm.tools.any { it.name == ToolDefs.LOOK })
     }
+
+    // 웹 화면 아래쪽에 팝업이 떠 있고, 그 닫기 ✕는 화면 요소로 잡히지 않는다(쿠팡 윙 같은 모바일 웹).
+    private val popup = screenOf(
+        "com.android.chrome", "Chrome",
+        FakeNode(className = "android.widget.TextView", text = "공지사항: 정산 일정 안내", bounds = Bounds(0, 1500, 1080, 1700)),
+        FakeNode(
+            className = "android.widget.Button", text = "결제하기", isClickable = true,
+            bounds = Bounds(0, 2000, 1080, 2200),
+        ),
+    )
+    private val closed = screenOf("com.android.chrome", "Chrome", label("판매자 홈"))
+    private val webScreens = mapOf("popup" to popup, "closed" to closed)
+
+    @Test
+    fun `요소로 잡히지 않는 팝업 닫기는 사진 좌표로 터치한다`() = runTest {
+        val llm = FakeLlm(
+            listOf(
+                call(ToolDefs.LOOK, "reason" to "팝업 닫기 버튼 찾기"),
+                call(ToolDefs.TAP_POINT, "x" to 600, "y" to 700, "purpose" to "공지 팝업 닫기"),
+                say("팝업을 닫았습니다."),
+            ),
+        )
+        val phone = FakePhone(webScreens, "popup") { action -> if (action.startsWith("point:")) "closed" else null }
+        phone.photo = "JPEG"
+        phone.scale = 0.5f // 사진은 화면의 절반 크기
+        val out = AgentLoop(llm, phone, FakeUser(), SafetyPolicy(), AgentConfig()).run("팝업 닫아 줘", apps, now)
+        assertEquals(Status.DONE, out.status)
+        // 사진 좌표 (600, 700) → 화면 좌표 (1200, 1400)
+        assertEquals(listOf("point:1200,1400"), phone.actions)
+        assertFalse(llm.toolResults[1].single().isError)
+        assertTrue(llm.toolResults[1].single().content.contains("판매자 홈"))
+    }
+
+    @Test
+    fun `사진 없이 또는 사진 뒤에 다른 동작을 했으면 좌표 터치를 하지 않는다`() = runTest {
+        val noPhoto = FakeLlm(listOf(call(ToolDefs.TAP_POINT, "x" to 10, "y" to 10, "purpose" to "닫기"), say("못 했습니다.")))
+        val phone = FakePhone(webScreens, "popup").apply { photo = "JPEG" }
+        AgentLoop(noPhoto, phone, FakeUser(), SafetyPolicy(), AgentConfig()).run("팝업 닫아 줘", apps, now)
+        assertTrue(noPhoto.toolResults[0].single().isError)
+        assertTrue(phone.actions.isEmpty())
+
+        val stale = FakeLlm(
+            listOf(
+                call(ToolDefs.LOOK, "reason" to "보기"),
+                call(ToolDefs.SCROLL, "direction" to "down", "element_id" to 0),
+                call(ToolDefs.TAP_POINT, "x" to 10, "y" to 10, "purpose" to "닫기"),
+                say("못 했습니다."),
+            ),
+        )
+        val phone2 = FakePhone(webScreens, "popup").apply { photo = "JPEG" }
+        AgentLoop(stale, phone2, FakeUser(), SafetyPolicy(), AgentConfig()).run("팝업 닫아 줘", apps, now)
+        assertTrue(stale.toolResults[2].single().isError)
+        assertEquals(listOf("scroll:down"), phone2.actions)
+    }
+
+    @Test
+    fun `좌표가 결제 버튼 위이거나 목적이 민감하면 확인받는다`() = runTest {
+        // 결제하기 버튼 영역 안쪽 — 사용자가 거절하면 누르지 않는다.
+        val onPay = FakeLlm(
+            listOf(
+                call(ToolDefs.LOOK, "reason" to "보기"),
+                call(ToolDefs.TAP_POINT, "x" to 500, "y" to 2100, "purpose" to "팝업 닫기"),
+                say("하지 않았습니다."),
+            ),
+        )
+        val user = FakeUser(confirmAnswer = false)
+        val phone = FakePhone(webScreens, "popup").apply { photo = "JPEG" }
+        AgentLoop(onPay, phone, user, SafetyPolicy(), AgentConfig()).run("팝업 닫아 줘", apps, now)
+        assertEquals(1, user.confirms.size)
+        assertTrue(phone.actions.isEmpty())
+
+        // 요소가 없는 자리라도 목적 문장이 결제면 확인받고, 승인하면 누른다.
+        val byPurpose = FakeLlm(
+            listOf(
+                call(ToolDefs.LOOK, "reason" to "보기"),
+                call(ToolDefs.TAP_POINT, "x" to 500, "y" to 300, "purpose" to "광고 상품 결제"),
+                say("했습니다."),
+            ),
+        )
+        val yes = FakeUser(confirmAnswer = true)
+        val phone2 = FakePhone(webScreens, "popup").apply { photo = "JPEG" }
+        AgentLoop(byPurpose, phone2, yes, SafetyPolicy(), AgentConfig()).run("결제해 줘", apps, now)
+        assertEquals(1, yes.confirms.size)
+        assertEquals(listOf("point:500,300"), phone2.actions)
+    }
 }
 
 class MediaCommandTest {
@@ -267,4 +353,5 @@ class IgnoreTest {
         assertFalse(record.ignored)
         assertEquals("지금은 오후 두 시입니다.", record.spoken)
     }
+
 }
