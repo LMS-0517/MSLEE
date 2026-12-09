@@ -3,6 +3,7 @@ package com.mslee.galaxyvoice.voice
 import android.app.Activity
 import android.os.Bundle
 import com.mslee.galaxyvoice.data.AppSettings
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +65,12 @@ class ListenActivity : Activity() {
         val req = request ?: return
         if (started) return
         started = true
-        job = CoroutineScope(Dispatchers.Main.immediate).launch {
+        // 듣다가 난 오류가 앱 전체(접근성 서비스)를 끄지 않게 받아서, 실패로 돌려주고 화면을 닫는다.
+        val guard = CoroutineExceptionHandler { _, e ->
+            req.result.complete(SpeechInput.Result.Failed(SpeechInput.Reason.ERROR, via = "듣기 화면 오류: ${e.javaClass.simpleName}"))
+            close()
+        }
+        job = CoroutineScope(Dispatchers.Main.immediate + guard).launch {
             delay(120) // 화면이 완전히 앞에 온 뒤에 마이크를 연다
             val result = SpeechInput(this@ListenActivity, AppSettings(this@ListenActivity)).listen(req.options)
             req.result.complete(result)

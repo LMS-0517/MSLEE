@@ -14,6 +14,7 @@ import com.mslee.galaxyvoice.core.voice.WakeMatcher
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.voice.WakeListener
 import com.mslee.galaxyvoice.voice.WakeModel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,7 +32,11 @@ class WakeControl(
 ) {
     data class Heard(val text: String, val matched: Boolean, val atMillis: Long)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // 예상하지 못한 오류가 접근성 서비스(앱 전체)를 끄지 않게 마지막에 받아 둔다.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e -> android.util.Log.e("GalaxyWake", "처리하지 못한 오류", e) },
+    )
     private val store = WakeListener.modelStore(service)
 
     @Volatile

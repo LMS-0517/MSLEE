@@ -3,6 +3,7 @@ package com.mslee.galaxyvoice.voice
 import android.content.Context
 import android.util.Log
 import com.mslee.galaxyvoice.data.ModelStore
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +24,11 @@ object WakeModel {
         data object Ready : State
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // 예상하지 못한 오류가 접근성 서비스(앱 전체)를 끄지 않게 마지막에 받아 둔다.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            CoroutineExceptionHandler { _, e -> android.util.Log.e("GalaxyWake", "처리하지 못한 오류", e) },
+    )
     private val mutable = MutableStateFlow<State>(State.Missing)
     private var job: Job? = null
 
