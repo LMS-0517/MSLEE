@@ -710,8 +710,10 @@ class VoiceController(
                 Intent(service, ListenActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
             )
-            return withTimeoutOrNull(ACTIVITY_LISTEN_MS) { request.result.await() }
-                ?: Result.Failed(Reason.ERROR, via = "듣기 화면이 응답하지 않음")
+            if (withTimeoutOrNull(ACTIVITY_START_MS) { request.resumed.await() } == null) {
+                return Result.Failed(Reason.ERROR, via = "듣기 화면이 열리지 않음")
+            }
+            return request.result.await()
         } catch (e: RuntimeException) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             return Result.Failed(Reason.ERROR, via = "듣기 화면을 열지 못함")
@@ -978,7 +980,7 @@ class VoiceController(
 
         /** 이어지는 대화에서 Claude에게 함께 알려 주는 앞선 대화의 수. */
         const val HISTORY_TURNS = 3
-        const val ACTIVITY_LISTEN_MS = 25_000L
+        const val ACTIVITY_START_MS = 5_000L
         const val CONFIRM_MS = 45_000L
         const val REASK = "‘실행’ 또는 ‘취소’로 말씀해 주세요."
         val VOICE_UNUSABLE = setOf(Reason.NO_PERMISSION, Reason.UNAVAILABLE, Reason.NETWORK)

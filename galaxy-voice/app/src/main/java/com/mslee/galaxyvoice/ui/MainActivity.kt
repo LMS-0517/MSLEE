@@ -16,6 +16,11 @@ import com.mslee.galaxyvoice.data.SecureStore
 import com.mslee.galaxyvoice.databinding.ActivityMainBinding
 import com.mslee.galaxyvoice.databinding.ItemLogBinding
 import com.mslee.galaxyvoice.service.VoiceAccessibilityService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 첫 화면: 상태, 글자로 명령하기, 최근 명령 기록. */
 class MainActivity : AppCompatActivity() {
@@ -23,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settings: AppSettings
     private lateinit var secure: SecureStore
     private lateinit var log: CommandLog
+    private var logUpdates: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,11 +59,22 @@ class MainActivity : AppCompatActivity() {
                 .setMessage("명령 기록을 모두 지울까요?")
                 .setPositiveButton("지우기") { _, _ ->
                     log.clear()
-                    refresh()
                 }
                 .setNegativeButton("취소", null)
                 .show()
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        logUpdates = CoroutineScope(Dispatchers.Main.immediate).launch {
+            CommandLog.changes.collect { refreshLog() }
+        }
+    }
+
+    override fun onStop() {
+        logUpdates?.cancel()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -115,8 +132,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.notice.visibility = if (missing == null && exits.isEmpty()) View.GONE else View.VISIBLE
+    }
 
-        val entries = log.all()
+    private suspend fun refreshLog() {
+        val entries = withContext(Dispatchers.IO) { log.all() }
         binding.emptyLog.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
         binding.clearButton.visibility = if (entries.isEmpty()) View.GONE else View.VISIBLE
         binding.logList.removeAllViews()

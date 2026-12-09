@@ -303,6 +303,24 @@ class ModelStoreTest {
     }
 
     @Test
+    fun `빈 응답이 계속되면 요청을 멈추고 다시 받을 수 있다`() {
+        repeat(4) { server.enqueue(MockResponse().setBody("")) }
+        server.enqueue(MockResponse().setBody(Buffer().write(small)))
+        server.enqueue(MockResponse().setBody(Buffer().write(big)))
+        val store = store(temp.newFolder())
+        try {
+            store.download()
+            fail("진행 없는 다운로드는 끝나야 한다")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("끝까지"))
+        }
+        assertFalse(store.ready)
+        assertEquals(4, server.requestCount)
+        store.download()
+        assertTrue(store.ready)
+    }
+
+    @Test
     fun `서버가 없다고 하면 몇 번 해 보고 알린다`() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(404)

@@ -209,6 +209,7 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
                     override fun onError(error: Int) = finish(Result.Failed(reasonOf(error), error, via))
                     override fun onReadyForSpeech(params: Bundle?) {
                         if (finished.get()) return
+                        noStart?.let(handler::removeCallbacks)
                         if (options.startTimeoutMs > 0) {
                             noStart = Runnable { finish(Result.Failed(Reason.NO_SPEECH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, via)) }
                                 .also { handler.postDelayed(it, options.startTimeoutMs) }
@@ -233,6 +234,8 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
                     if (finished.compareAndSet(false, true)) handler.post { release() }
                 }
                 try {
+                    noStart = Runnable { finish(Result.Failed(Reason.UNAVAILABLE, via = via)) }
+                        .also { handler.postDelayed(it, SERVICE_READY_MS) }
                     recognizer.startListening(recognizerIntent(options))
                 } catch (e: Exception) {
                     finish(Result.Failed(Reason.UNAVAILABLE, via = via))
@@ -264,6 +267,7 @@ class SpeechInput(private val context: Context, private val settings: AppSetting
         private const val LANGUAGE = "ko-KR"
         /** 긴 문장도 끝까지 듣도록 넉넉히. 인식기가 말이 끝났다고 보면 그 전에 끝난다. */
         private const val MAX_LISTEN_MS = 30_000L
+        private const val SERVICE_READY_MS = 5_000L
         private const val MAX_ALTERNATIVES = 4
         private const val MAX_HINTS = 100
 
