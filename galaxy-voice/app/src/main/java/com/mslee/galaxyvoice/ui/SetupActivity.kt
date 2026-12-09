@@ -19,6 +19,7 @@ import com.mslee.galaxyvoice.databinding.ActivitySetupBinding
 import com.mslee.galaxyvoice.databinding.ItemCheckBinding
 import com.mslee.galaxyvoice.service.VoiceAccessibilityService
 import com.mslee.galaxyvoice.voice.SpeechInput
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,7 +34,11 @@ class SetupActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySetupBinding
     private lateinit var settings: AppSettings
     private lateinit var secure: SecureStore
-    private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    // 이 화면의 오류가 같은 프로세스의 접근성 서비스까지 끄지 않게 받아 둔다.
+    private val scope = CoroutineScope(
+        Dispatchers.Main.immediate + Job() +
+            CoroutineExceptionHandler { _, e -> android.util.Log.e("Galaxy", "화면 작업 오류", e) },
+    )
     private var results = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {

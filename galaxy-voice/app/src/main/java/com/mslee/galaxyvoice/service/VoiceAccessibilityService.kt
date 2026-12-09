@@ -10,6 +10,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import com.mslee.galaxyvoice.data.AppSettings
+import com.mslee.galaxyvoice.data.ExitLog
+import kotlin.concurrent.thread
 
 /**
  * 앱의 중심. 접근성 서비스 하나가 화면 읽기, 대신 누르기·입력하기, 화면 위 버튼·상태창을 모두 맡는다.
@@ -48,6 +50,15 @@ class VoiceAccessibilityService : AccessibilityService() {
         applySettings()
         device.warmUp()
         instance = this
+        // 지난번에 왜 꺼졌는지 기록한다. 같은 이유로 자꾸 꺼지면 호출어를 꺼 앱이 다시 꺼지지 않게 한다.
+        thread(name = "gv-exits", isDaemon = true) {
+            val wakeOff = try {
+                ExitLog.collect(this, settings)
+            } catch (_: Throwable) {
+                false
+            }
+            if (wakeOff) mainExecutor.execute { applySettings() }
+        }
     }
 
     /** 설정 화면에서 값을 바꾼 뒤 부른다. */

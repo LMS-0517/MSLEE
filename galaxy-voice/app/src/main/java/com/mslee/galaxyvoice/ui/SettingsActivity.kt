@@ -19,6 +19,7 @@ import com.mslee.galaxyvoice.service.VoiceAccessibilityService
 import com.mslee.galaxyvoice.voice.SpeechOutput
 import com.mslee.galaxyvoice.voice.Tuning
 import com.mslee.galaxyvoice.voice.WakeModel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,7 +34,11 @@ class SettingsActivity : AppCompatActivity() {
 
     /** 고른 목소리(저장 전). */
     private var voice: String? = null
-    private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    // 이 화면의 오류가 같은 프로세스의 접근성 서비스까지 끄지 않게 받아 둔다.
+    private val scope = CoroutineScope(
+        Dispatchers.Main.immediate + Job() +
+            CoroutineExceptionHandler { _, e -> android.util.Log.e("Galaxy", "화면 작업 오류", e) },
+    )
     private var voiceLabel: String? = null
 
     /** '들어 보기'용. 저장하지 않은 속도·높낮이·목소리로 읽는다. */

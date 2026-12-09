@@ -78,8 +78,8 @@ class AndroidDevice(
         thread(name = "gv-apps", isDaemon = true) {
             try {
                 loadApps()
-            } catch (e: Exception) {
-                // 다음에 다시 읽는다
+            } catch (e: Throwable) {
+                // 다음에 다시 읽는다(여기서 난 오류가 앱 전체를 끄지 않게 Throwable까지 받는다)
             } finally {
                 appsLoading = false
             }

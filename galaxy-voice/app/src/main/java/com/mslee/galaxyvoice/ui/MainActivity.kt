@@ -10,6 +10,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mslee.galaxyvoice.data.AppSettings
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
+import com.mslee.galaxyvoice.data.ExitLog
 import com.mslee.galaxyvoice.data.LogText
 import com.mslee.galaxyvoice.data.SecureStore
 import com.mslee.galaxyvoice.databinding.ActivityMainBinding
@@ -33,7 +34,6 @@ class MainActivity : AppCompatActivity() {
         log = CommandLog(this)
 
         binding.setupButton.setOnClickListener { openSetup() }
-        binding.noticeButton.setOnClickListener { openSetup() }
         binding.settingsButton.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         binding.runButton.setOnClickListener { runTyped() }
         binding.micButton.setOnClickListener {
@@ -97,8 +97,24 @@ class MainActivity : AppCompatActivity() {
             !hasKey -> "Claude API 키가 없습니다. 앱 열기·볼륨 같은 빠른 명령만 동작합니다."
             else -> null
         }
-        binding.notice.visibility = if (missing == null) View.GONE else View.VISIBLE
-        binding.noticeText.text = missing.orEmpty()
+        if (ExitLog.collect(this, settings)) VoiceAccessibilityService.instance?.applySettings()
+        val exits = if (missing == null) ExitLog.unacknowledged(this) else emptyList()
+        when {
+            missing != null -> {
+                binding.noticeText.text = missing
+                binding.noticeButton.text = "설치 점검 열기"
+                binding.noticeButton.setOnClickListener { openSetup() }
+            }
+            exits.isNotEmpty() -> {
+                val last = exits.last()
+                binding.noticeText.text = "갤럭시가 ${LogText.time(last.atMillis)}에 꺼졌습니다(${last.label})" +
+                    (if (exits.size > 1) " 외 ${exits.size - 1}번" else "") +
+                    ". 지금은 다시 켜져 있습니다. 기록을 공유해 주시면 원인을 고치겠습니다."
+                binding.noticeButton.text = "종료 기록 보기"
+                binding.noticeButton.setOnClickListener { showExits() }
+            }
+        }
+        binding.notice.visibility = if (missing == null && exits.isEmpty()) View.GONE else View.VISIBLE
 
         val entries = log.all()
         binding.emptyLog.visibility = if (entries.isEmpty()) View.VISIBLE else View.GONE
@@ -111,6 +127,24 @@ class MainActivity : AppCompatActivity() {
             row.root.setOnClickListener { showEntry(entry) }
             binding.logList.addView(row.root)
         }
+    }
+
+    /** 앱이 왜 꺼졌는지(시스템이 기억하는 종료 이유와 오류 내용). 공유하거나 확인하면 알림이 사라진다. */
+    private fun showExits() {
+        val text = ExitLog.shareText(this)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("종료 기록")
+            .setMessage(text.take(3000))
+            .setPositiveButton("확인") { _, _ ->
+                ExitLog.acknowledge(this)
+                refresh()
+            }
+            .setNeutralButton("공유") { _, _ ->
+                ExitLog.acknowledge(this)
+                Ui.shareText(this, "galaxy-exits.txt", Ui.deviceLine() + "\n\n" + text)
+                refresh()
+            }
+            .show()
     }
 
     private fun showEntry(entry: LogEntry) {
