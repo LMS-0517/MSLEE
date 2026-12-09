@@ -92,6 +92,15 @@ interface Device {
      */
     suspend fun look(marks: List<Mark>): String? = null
 
+    /** 마지막 [look] 사진이 실제 화면보다 몇 배로 줄었는지(사진 좌표 = 화면 좌표 × 이 값). */
+    fun photoScale(): Float = 1f
+
+    /**
+     * 화면의 (x, y) 픽셀 자리를 손가락처럼 직접 한 번 터치한다. 화면 요소로 잡히지 않는 것
+     * (웹 화면에 그려진 팝업의 닫기 ✕ 등)을 사진을 보고 누를 때 쓴다.
+     */
+    suspend fun touchAt(x: Int, y: Int): ActionResult = ActionResult.fail("이 폰에서는 좌표로 터치할 수 없습니다")
+
     /** 미디어 키를 보낸다. 재생을 시켰는데 소리가 나지 않으면 실패로 돌려준다. */
     suspend fun media(action: MediaAction): ActionResult = ActionResult.fail("이 폰에서는 미디어 키를 보낼 수 없습니다")
 

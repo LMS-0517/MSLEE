@@ -14,6 +14,7 @@ object ToolDefs {
     const val WAIT = "wait"
     const val ASK_USER = "ask_user"
     const val LOOK = "look"
+    const val TAP_POINT = "tap_point"
     const val MEDIA = "media"
     const val AUTOPLAY = "autoplay"
     const val AUTOSCROLL = "autoscroll"
@@ -133,6 +134,17 @@ object ToolDefs {
                 "이름 없는 버튼·아이콘만 있는 버튼이 무엇인지 모를 때, 재생/정지·좋아요처럼 아이콘 모양만 바뀌는 상태를 " +
                 "확인할 때, 눌렀는데 글로 된 화면이 그대로라 결과를 알 수 없을 때 씁니다. 명령 한 건에 몇 번만 쓸 수 있습니다.",
             listOf(ParamSpec("reason", STRING, "무엇을 확인하려는지 짧게.")),
+        ),
+        ToolSpec(
+            TAP_POINT,
+            "가장 최근 화면 사진의 한 자리를 손가락처럼 직접 터치합니다. 사진에는 보이는데 빨간 상자(요소 번호)가 " +
+                "없어서 tap할 수 없는 것에만 씁니다. 예: 웹 화면 아래쪽 팝업의 닫기 ✕, 그림으로만 그려진 버튼. " +
+                "번호가 있는 요소는 tap을 쓰세요. look으로 사진을 본 뒤, 다른 동작을 하기 전에만 쓸 수 있습니다.",
+            listOf(
+                ParamSpec("x", INTEGER, "가장 최근 사진에서 누를 자리의 가로 픽셀 좌표(왼쪽 끝이 0)."),
+                ParamSpec("y", INTEGER, "가장 최근 사진에서 누를 자리의 세로 픽셀 좌표(위쪽 끝이 0)."),
+                ParamSpec("purpose", STRING, PURPOSE),
+            ),
         ),
         ToolSpec(
             ASK_USER,

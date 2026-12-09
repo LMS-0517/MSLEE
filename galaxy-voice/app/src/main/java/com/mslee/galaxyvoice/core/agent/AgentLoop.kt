@@ -13,6 +13,7 @@ import com.mslee.galaxyvoice.core.safety.Verdict
 import com.mslee.galaxyvoice.core.screen.Element
 import com.mslee.galaxyvoice.core.screen.Role
 import com.mslee.galaxyvoice.core.screen.ScreenSnapshot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -68,6 +69,9 @@ class AgentLoop(
     private var lastTyped: String? = null
     private var lastTypedField: String? = null
     private var looks = 0
+
+    /** 가장 최근 화면 사진을 찍은 앱. 사진 뒤에 동작을 하면 지운다(사진 좌표가 더는 맞지 않는다). */
+    private var photoApp: String? = null
 
     /** 방금 눌렀는데 아무 일도 없었던 자리. 같은 자리를 다시 누르면 접근성 클릭 대신 직접 터치한다. */
     private var deadTap: String? = null
@@ -159,9 +163,10 @@ class AgentLoop(
                 }
                 val unchanged = sameText && sound == soundBefore
                 // 누른 뒤 글로 된 화면이 그대로면 아이콘만 바뀌었을 수 있다. 화면 사진을 함께 보내 직접 보게 한다.
-                val tapped = call.name == ToolDefs.TAP || call.name == ToolDefs.LONG_PRESS
+                val tapped = call.name == ToolDefs.TAP || call.name == ToolDefs.LONG_PRESS || call.name == ToolDefs.TAP_POINT
                 // 사진 보기나 기다리기는 '안 눌린 자리' 기억을 지우지 않는다(화면이 바뀌면 어차피 맞지 않는다).
                 if (step.acted) soundHeld = false
+                if (step.acted) photoApp = null
                 if (step.acted) deadTap = if (unchanged && call.name == ToolDefs.TAP) tapKey(call.int("element_id")) else null
                 val photo = step.image ?: if (unchanged && tapped) capture() else null
                 val message = step.message + when {
@@ -210,6 +215,7 @@ class AgentLoop(
         ToolDefs.WAIT -> waitAndLook(call)
         ToolDefs.ASK_USER -> askUser(call)
         ToolDefs.LOOK -> look()
+        ToolDefs.TAP_POINT -> tapPoint(call)
         ToolDefs.MEDIA -> media(call)
         ToolDefs.AUTOPLAY -> autoplay(call)
         ToolDefs.AUTOSCROLL -> autoscroll(call)
@@ -406,8 +412,64 @@ class AgentLoop(
         val marks = screen.elements
             .filter { it.role != Role.SCROLL && !it.node.bounds.isEmpty }
             .map { Mark(it.id, it.node.bounds) }
-        return device.look(marks)?.also { looks++ }
+        return device.look(marks)?.also {
+            looks++
+            photoApp = screen.packageName
+        }
     }
+
+    /** 사진에는 보이지만 화면 요소로 잡히지 않는 것(웹 팝업의 ✕ 등)을 사진 좌표로 직접 터치한다. */
+    private suspend fun tapPoint(call: ToolCall): Step {
+        if (screen.blocked) return fail(SafetyPolicy.BLOCKED_SCREEN)
+        val app = photoApp ?: return fail(NO_PHOTO)
+        val px = call.int("x")
+        val py = call.int("y")
+        if (px == null || py == null || px < 0 || py < 0) return fail("x와 y에 사진 속 픽셀 좌표(0 이상)를 넣으세요.")
+        val scale = device.photoScale().takeIf { it > 0f } ?: 1f
+        val x = (px / scale).roundToInt()
+        val y = (py / scale).roundToInt()
+        screen = device.snapshot()
+        if (screen.blocked) return fail(SafetyPolicy.BLOCKED_SCREEN)
+        if (screen.packageName != app) {
+            photoApp = null
+            return fail("사진을 찍은 뒤 다른 앱 화면으로 바뀌었습니다. look으로 다시 보세요.")
+        }
+        val hit = elementAt(x, y)
+        val purpose = call.string("purpose")
+        when (val verdict = policy.checkPoint(hit, screen, purpose)) {
+            is Verdict.Deny -> return fail(verdict.message)
+            is Verdict.Confirm -> {
+                user.status("확인을 기다리는 중")
+                if (!user.confirm(verdict.request)) return ok(DECLINED)
+                // 답을 기다리는 동안 화면이 바뀌었으면 그 자리는 다른 것일 수 있다.
+                val before = screen.render()
+                screen = device.snapshot()
+                if (screen.packageName != app || screen.render() != before) {
+                    photoApp = null
+                    return fail(CHANGED)
+                }
+                lastTyped = null
+                lastTypedField = null
+            }
+            Verdict.Allow -> Unit
+        }
+        user.status("화면을 직접 터치하는 중")
+        val r = device.touchAt(x, y)
+        refresh()
+        val inside = hit?.let { " [${it.id}] \"${it.label.take(30)}\" 영역 안쪽" }.orEmpty()
+        return result(
+            r,
+            "사진의 ($px, $py) 자리$inside 를 직접 터치했습니다. 원하는 대로 됐는지 아래 [현재 화면]으로 확인하고, 글로 알 수 없으면 look으로 보세요.",
+            "그 자리를 터치하지 못했습니다.",
+            acted = true,
+        )
+    }
+
+    /** 화면의 (x, y)를 덮는 가장 작은 요소(넘기는 영역 제외). */
+    private fun elementAt(x: Int, y: Int): Element? =
+        screen.elements
+            .filter { it.role != Role.SCROLL && it.node.bounds.contains(x, y) }
+            .minByOrNull { it.node.bounds.width.toLong() * it.node.bounds.height }
 
     private suspend fun askUser(call: ToolCall): Step {
         val question = call.string("question") ?: return fail("question이 비어 있습니다.")
@@ -435,6 +497,7 @@ class AgentLoop(
             ToolDefs.AUTOPLAY -> "autoplay $e ${call.int("seconds_each") ?: 0}초".trim()
             ToolDefs.AUTOSCROLL -> "autoscroll ${call.string("direction")} ${call.int("seconds") ?: 0}초"
             ToolDefs.LOOK -> "look ${call.string("reason").orEmpty()}".trim()
+            ToolDefs.TAP_POINT -> "tap_point (${call.int("x")}, ${call.int("y")}) ${call.string("purpose").orEmpty()}".trim()
             else -> call.name
         }
     }
@@ -454,6 +517,8 @@ class AgentLoop(
         const val PHOTO_ATTACHED = " 누른 뒤의 화면 사진을 함께 보냅니다(빨간 상자의 숫자가 요소 번호)."
         const val CHANGED =
             "사용자가 승인했지만, 답을 기다리는 동안 화면이 바뀌어 누르지 않았습니다. 아래 [현재 화면]을 다시 보고 판단하세요. 같은 동작이 여전히 맞다면 다시 호출하세요(다시 확인받습니다)."
+        const val NO_PHOTO =
+            "tap_point는 look으로 화면 사진을 본 직후에만 쓸 수 있습니다(사진 뒤에 다른 동작을 했으면 다시 look). 먼저 look을 호출하세요."
         const val DECLINED =
             "사용자가 거절해서 실행하지 않았습니다. 이 동작을 다시 시도하지 말고, 하지 않았다고 알리며 마무리하세요."
     }

@@ -46,6 +46,21 @@ class SafetyPolicy(val blockedApps: BlockedApps = BlockedApps()) {
         return Verdict.Confirm(buildRequest(category, element.label, screen, purpose, typed))
     }
 
+    /**
+     * 사진 좌표로 직접 터치하기 전의 검사. [hit]은 그 자리를 덮는 가장 작은 화면 요소(없으면 null).
+     * 요소가 있으면 tap과 같은 기준을 쓰고, 이어서 Claude가 적은 목적 문장에 보내기·결제·삭제 같은 말이
+     * 있으면 확인받는다. 문장이라 엉뚱하게 걸릴 수 있지만, 확인을 더 받는 쪽으로만 틀린다.
+     */
+    fun checkPoint(hit: Element?, screen: ScreenSnapshot, purpose: String?): Verdict {
+        if (screen.blocked) return Verdict.Deny(BLOCKED_SCREEN)
+        if (hit != null) {
+            val verdict = checkTap(hit, screen, purpose)
+            if (verdict != Verdict.Allow) return verdict
+        }
+        val category = purpose?.let { keywordCategory(it) } ?: return Verdict.Allow
+        return Verdict.Confirm(buildRequest(category, hit?.label.orEmpty(), screen, purpose, null))
+    }
+
     fun checkType(element: Element, screen: ScreenSnapshot): Verdict = when {
         screen.blocked -> Verdict.Deny(BLOCKED_SCREEN)
         element.masked -> Verdict.Deny(PASSWORD_FIELD)

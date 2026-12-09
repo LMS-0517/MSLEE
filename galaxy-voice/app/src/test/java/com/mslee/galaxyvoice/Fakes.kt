@@ -148,6 +148,11 @@ class FakePhone(
         return photo
     }
 
+    /** 사진이 실제 화면보다 줄어든 비율(가짜). */
+    var scale = 1f
+    override fun photoScale(): Float = scale
+    override suspend fun touchAt(x: Int, y: Int) = act("point:$x,$y")
+
     override suspend fun media(action: com.mslee.galaxyvoice.core.action.MediaAction) = act("media:${action.id}")
     /** 앞으로 '소리 남'으로 답할 횟수. null이면 [playing] 값을 그대로 답한다(곡이 얼마 뒤 끝나는 것을 흉내 낸다). */
     var soundPolls: Int? = null

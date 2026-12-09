@@ -215,6 +215,7 @@ class AndroidDevice(
                 val full = hardware.copy(Bitmap.Config.ARGB_8888, false)
                 hardware.recycle()
                 val scale = minOf(1f, LOOK_MAX_SIDE / maxOf(full.width, full.height).toFloat())
+                lastPhotoScale = scale
                 val image = Bitmap.createScaledBitmap(
                     full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true,
                 ).copy(Bitmap.Config.ARGB_8888, true)
@@ -228,6 +229,24 @@ class AndroidDevice(
                 null
             }
         }
+    }
+
+    /** 마지막 사진의 축소 비율. 사진 좌표를 화면 좌표로 되돌릴 때 쓴다. */
+    @Volatile
+    private var lastPhotoScale = 1f
+
+    override fun photoScale(): Float = lastPhotoScale
+
+    override suspend fun touchAt(x: Int, y: Int): ActionResult {
+        val b = screenBounds() ?: return ActionResult.fail("화면 크기를 알 수 없습니다")
+        if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) {
+            return ActionResult.fail("그 자리는 화면 밖입니다")
+        }
+        // 좌표 터치는 요소를 거치지 않으므로, 그 사이 차단 앱이 앞에 나왔으면 누르지 않는다.
+        if (blockedAppVisible()) return ActionResult.fail("차단한 앱이 화면에 있어 누르지 않았습니다")
+        // 우리 떠 있는 버튼이 그 자리를 덮고 있으면 터치가 그쪽으로 가므로 잠깐 감춘다.
+        val ok = service.overlay.hiddenForCapture { tapAt(x.toFloat(), y.toFloat(), TAP_MS) }
+        return if (ok) ActionResult.OK else ActionResult.fail("터치 동작이 취소되었습니다")
     }
 
     private fun blockedAppVisible(): Boolean {
