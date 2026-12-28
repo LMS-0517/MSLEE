@@ -164,6 +164,29 @@ class FakePhone(
     }
 
     override suspend fun glide(direction: Direction, percent: Int) = act("glide:${direction.id}:$percent")
+
+    /** 연락처(가짜). null이면 연락처 권한이 없는 폰. */
+    var contacts: List<com.mslee.galaxyvoice.core.action.Contact>? = emptyList()
+    /** 전화 권한이 없어 번호만 채운 전화 화면을 여는 폰. */
+    var dialerOnly = false
+    var batteryState: com.mslee.galaxyvoice.core.action.Battery? = com.mslee.galaxyvoice.core.action.Battery(80, false)
+    /** 연락처를 찾은 이름(어디로도 보내지 않는지 확인용). */
+    val contactQueries = ArrayList<String>()
+
+    override suspend fun openUri(uri: String, packageName: String?) = act("uri:${packageName ?: "-"}:$uri")
+    override suspend fun openSettings(page: com.mslee.galaxyvoice.core.action.SettingsPage) = act("settings:$page")
+    override suspend fun globalAction(action: com.mslee.galaxyvoice.core.action.GlobalAction) = act("global:$action")
+    override suspend fun findContacts(name: String): com.mslee.galaxyvoice.core.action.ContactLookup {
+        contactQueries += name
+        val all = contacts ?: return com.mslee.galaxyvoice.core.action.ContactLookup.NoPermission
+        return com.mslee.galaxyvoice.core.action.ContactLookup.Found(all.filter { it.name.contains(name) })
+    }
+    override suspend fun call(number: String): ActionResult {
+        val r = act("call:$number")
+        return if (r.ok && dialerOnly) ActionResult(true, com.mslee.galaxyvoice.core.action.DIALER_ONLY) else r
+    }
+    override suspend fun composeSms(number: String, body: String) = act("sms:$number:$body")
+    override fun battery() = batteryState
     override fun keyboardShowing(): Boolean = keyboard
 }
 

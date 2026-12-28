@@ -2,6 +2,13 @@ package com.mslee.galaxyvoice.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.ContactsContract
+import android.provider.Settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -27,6 +34,12 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
 import com.mslee.galaxyvoice.core.action.ActionResult
 import com.mslee.galaxyvoice.core.action.AppEntry
+import com.mslee.galaxyvoice.core.action.Battery
+import com.mslee.galaxyvoice.core.action.Contact
+import com.mslee.galaxyvoice.core.action.ContactLookup
+import com.mslee.galaxyvoice.core.action.DIALER_ONLY
+import com.mslee.galaxyvoice.core.action.GlobalAction
+import com.mslee.galaxyvoice.core.action.SettingsPage
 import com.mslee.galaxyvoice.core.action.Device
 import com.mslee.galaxyvoice.core.action.Direction
 import com.mslee.galaxyvoice.core.action.Key
@@ -486,6 +499,113 @@ class AndroidDevice(
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true),
     )
 
+    // ── v0.2.0: AI 없이 되는 명령 ─────────────────────────────
+
+    override suspend fun openUri(uri: String, packageName: String?): ActionResult = start(
+        Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply { if (packageName != null) setPackage(packageName) },
+        "열 수 있는 앱이 없습니다",
+    )
+
+    override suspend fun openSettings(page: SettingsPage): ActionResult {
+        val action = when (page) {
+            SettingsPage.MAIN -> Settings.ACTION_SETTINGS
+            SettingsPage.WIFI -> Settings.ACTION_WIFI_SETTINGS
+            SettingsPage.BLUETOOTH -> Settings.ACTION_BLUETOOTH_SETTINGS
+            SettingsPage.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS
+            SettingsPage.SOUND -> Settings.ACTION_SOUND_SETTINGS
+            SettingsPage.BATTERY -> Intent.ACTION_POWER_USAGE_SUMMARY
+            SettingsPage.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            SettingsPage.APPS -> Settings.ACTION_APPLICATION_SETTINGS
+            SettingsPage.NOTIFICATIONS -> Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+            SettingsPage.ACCESSIBILITY -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+            SettingsPage.DATA -> Settings.ACTION_DATA_USAGE_SETTINGS
+            SettingsPage.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            SettingsPage.NFC -> Settings.ACTION_NFC_SETTINGS
+            SettingsPage.DATE -> Settings.ACTION_DATE_SETTINGS
+        }
+        val r = start(Intent(action), "이 폰에는 그 설정 화면이 없습니다")
+        // 기종에 따라 없는 화면이 있다. 그때는 설정 첫 화면이라도 연다.
+        return if (r.ok || page == SettingsPage.MAIN) r else start(Intent(Settings.ACTION_SETTINGS), "설정을 열지 못했습니다")
+    }
+
+    override suspend fun globalAction(action: GlobalAction): ActionResult = withContext(Dispatchers.Default) {
+        val id = when (action) {
+            GlobalAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+            GlobalAction.SCREENSHOT -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+            GlobalAction.LOCK_SCREEN -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
+        }
+        if (service.performGlobalAction(id)) ActionResult.OK else ActionResult.fail("시스템이 동작을 받지 않았습니다")
+    }
+
+    override suspend fun findContacts(name: String): ContactLookup = withContext(Dispatchers.IO) {
+        if (service.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return@withContext ContactLookup.NoPermission
+        }
+        val found = ArrayList<Contact>()
+        try {
+            val cols = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL,
+            )
+            val like = "%" + name.trim().replace("%", "").replace("_", "") + "%"
+            service.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                cols,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf(like),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+            )?.use { c ->
+                while (c.moveToNext() && found.size < MAX_CONTACTS) {
+                    val display = c.getString(0) ?: continue
+                    val number = c.getString(1) ?: continue
+                    val type = ContactsContract.CommonDataKinds.Phone.getTypeLabel(service.resources, c.getInt(2), c.getString(3)).toString()
+                    found += Contact(display, number.filter { it.isDigit() || it == '+' }, type)
+                }
+            }
+        } catch (e: Exception) {
+            return@withContext ContactLookup.Found(emptyList())
+        }
+        ContactLookup.Found(found)
+    }
+
+    override suspend fun call(number: String): ActionResult {
+        val uri = Uri.fromParts("tel", number, null)
+        val canCall = service.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        if (canCall) {
+            val r = start(Intent(Intent.ACTION_CALL, uri), "전화를 걸 수 없습니다")
+            if (r.ok) return r
+        }
+        // 전화 권한이 없거나 막혔으면 번호만 채운 전화 화면을 연다(통화 버튼은 사용자가 누른다).
+        val r = start(Intent(Intent.ACTION_DIAL, uri), "전화 앱이 없습니다")
+        return if (r.ok) ActionResult(true, DIALER_ONLY) else r
+    }
+
+    override suspend fun composeSms(number: String, body: String): ActionResult = start(
+        Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", body),
+        "문자 앱이 없습니다",
+    )
+
+    override fun battery(): Battery? = try {
+        val bm = service.getSystemService(BatteryManager::class.java)
+        val percent = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (percent in 0..100) Battery(percent, bm.isCharging) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun online(): Boolean? = Net.online(service)
+
+    private fun start(intent: Intent, missing: String): ActionResult = try {
+        service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ActionResult.OK
+    } catch (e: ActivityNotFoundException) {
+        ActionResult.fail(missing)
+    } catch (e: Exception) {
+        ActionResult.fail(e.javaClass.simpleName)
+    }
+
     private fun startClock(intent: Intent): ActionResult = try {
         service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         ActionResult.OK
@@ -650,6 +770,9 @@ class AndroidDevice(
     }
 
     private companion object {
+        /** 이름으로 찾은 연락처를 이보다 많이 읽지 않는다. */
+        const val MAX_CONTACTS = 20
+
         /** 앱 위에 잠깐 뜨는 창(화면 캡처 도구 막대, 엣지 패널). 조작할 앱으로 보지 않는다. 알림창(시스템 UI)은 읽어야 하므로 넣지 않는다. */
         val PASSING_PACKAGES = setOf(
             "com.samsung.android.app.smartcapture",

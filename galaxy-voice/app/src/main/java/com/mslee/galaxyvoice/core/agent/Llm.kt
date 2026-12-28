@@ -67,7 +67,7 @@ interface LlmClient {
 }
 
 class LlmException(val kind: Kind, message: String, cause: Throwable? = null) : Exception(message, cause) {
-    enum class Kind { AUTH, NO_CREDIT, RATE_LIMIT, OVERLOADED, NETWORK, BAD_REQUEST, OTHER }
+    enum class Kind { AUTH, NO_CREDIT, RATE_LIMIT, OVERLOADED, NETWORK, TIMEOUT, BAD_REQUEST, OTHER }
 
     /** 사용자에게 읽어 줄 안내. */
     fun spoken(): String = when (kind) {
@@ -75,7 +75,8 @@ class LlmException(val kind: Kind, message: String, cause: Throwable? = null) : 
         Kind.NO_CREDIT -> "Claude API 크레딧이 부족하거나 결제 설정이 필요합니다. Claude 콘솔에서 확인해 주세요."
         Kind.RATE_LIMIT -> "요청이 너무 많아 잠시 막혔습니다. 조금 뒤에 다시 말씀해 주세요."
         Kind.OVERLOADED -> "Claude 서버가 붐비고 있습니다. 잠시 뒤에 다시 말씀해 주세요."
-        Kind.NETWORK -> "인터넷 연결을 확인해 주세요."
+        Kind.NETWORK -> "인터넷에 연결되지 않아 Claude를 쓸 수 없습니다. 인터넷 연결을 확인해 주세요."
+        Kind.TIMEOUT -> "Claude의 응답이 너무 늦어 멈췄습니다. 인터넷 상태를 확인하고 다시 말씀해 주세요."
         Kind.BAD_REQUEST -> "요청 형식에 문제가 있어 처리하지 못했습니다. 기록을 공유해 주시면 고치겠습니다."
         Kind.OTHER -> "Claude와 통신하는 중에 문제가 생겼습니다."
     }

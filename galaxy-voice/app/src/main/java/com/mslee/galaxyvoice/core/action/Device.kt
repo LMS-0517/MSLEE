@@ -41,6 +41,43 @@ enum class MediaAction(val id: String, val label: String) {
     }
 }
 
+/** 말로 여는 설정 화면. */
+enum class SettingsPage(val label: String) {
+    MAIN("설정"),
+    WIFI("와이파이 설정"),
+    BLUETOOTH("블루투스 설정"),
+    DISPLAY("디스플레이 설정"),
+    SOUND("소리 설정"),
+    BATTERY("배터리 설정"),
+    LOCATION("위치 설정"),
+    APPS("애플리케이션 설정"),
+    NOTIFICATIONS("알림 설정"),
+    ACCESSIBILITY("접근성 설정"),
+    DATA("모바일 데이터 설정"),
+    AIRPLANE("비행기 모드 설정"),
+    NFC("NFC 설정"),
+    DATE("날짜와 시간 설정"),
+}
+
+/** 시스템 전체 동작(화면 요소와 상관없음). */
+enum class GlobalAction(val label: String) {
+    QUICK_SETTINGS("빠른 설정창"),
+    SCREENSHOT("화면 캡처"),
+    LOCK_SCREEN("화면 잠금"),
+}
+
+/** 연락처 한 사람의 전화번호 하나. */
+data class Contact(val name: String, val number: String, val type: String = "")
+
+sealed interface ContactLookup {
+    /** 연락처 권한이 없어 찾을 수 없다. */
+    data object NoPermission : ContactLookup
+    data class Found(val contacts: List<Contact>) : ContactLookup
+}
+
+/** 배터리 상태. */
+data class Battery(val percent: Int, val charging: Boolean)
+
 /** 화면 사진에 번호를 표시할 자리. */
 data class Mark(val id: Int, val bounds: Bounds)
 
@@ -104,9 +141,36 @@ interface Device {
     /** 미디어 키를 보낸다. 재생을 시켰는데 소리가 나지 않으면 실패로 돌려준다. */
     suspend fun media(action: MediaAction): ActionResult = ActionResult.fail("이 폰에서는 미디어 키를 보낼 수 없습니다")
 
+    /** 주소(nmap://, https:// 등)를 연다. [packageName]이 있으면 그 앱으로만 연다. 열 앱이 없으면 실패. */
+    suspend fun openUri(uri: String, packageName: String? = null): ActionResult = ActionResult.fail("이 폰에서는 주소를 열 수 없습니다")
+
+    suspend fun openSettings(page: SettingsPage): ActionResult = ActionResult.fail("이 폰에서는 설정 화면을 열 수 없습니다")
+
+    suspend fun globalAction(action: GlobalAction): ActionResult = ActionResult.fail("이 폰에서는 ${action.label}을(를) 할 수 없습니다")
+
+    /** 연락처에서 이름으로 사람을 찾는다. 폰 안에서만 찾고 어디로도 보내지 않는다. */
+    suspend fun findContacts(name: String): ContactLookup = ContactLookup.NoPermission
+
+    /**
+     * 전화를 건다. 전화 권한이 있으면 바로 걸고, 없으면 번호를 채운 전화 화면만 연다(통화 버튼은 사용자가 누른다).
+     * 반드시 사용자 확인을 받은 뒤에만 부른다. [ActionResult.detail]이 [DIALER_ONLY]면 전화 화면만 연 것이다.
+     */
+    suspend fun call(number: String): ActionResult = ActionResult.fail("이 폰에서는 전화를 걸 수 없습니다")
+
+    /** 받는 사람과 내용을 채운 문자 작성 화면을 연다. 보내지는 않는다(보내기는 사용자가 누른다). */
+    suspend fun composeSms(number: String, body: String): ActionResult = ActionResult.fail("이 폰에서는 문자 화면을 열 수 없습니다")
+
+    fun battery(): Battery? = null
+
+    /** 지금 인터넷에 연결되어 있는지. 알 수 없으면 null. */
+    fun online(): Boolean? = null
+
     /** 화면에 키보드가 올라와 있는지(사용자가 글자를 치는 중인지). */
     fun keyboardShowing(): Boolean = false
 
     /** 폰에서 음악·영상 소리가 재생 중인지. 알 수 없으면 null. */
     fun audioPlaying(): Boolean? = null
 }
+
+/** [Device.call]이 전화 권한이 없어 번호만 채운 전화 화면을 열었을 때의 detail. */
+const val DIALER_ONLY = "dialer"

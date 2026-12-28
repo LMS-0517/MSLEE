@@ -3,8 +3,11 @@ package com.mslee.galaxyvoice.core.agent
 import com.mslee.galaxyvoice.core.action.AppEntry
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.AppMatch
+import com.mslee.galaxyvoice.core.action.Direction
+import com.mslee.galaxyvoice.core.action.GlobalAction
 import com.mslee.galaxyvoice.core.action.Key
 import com.mslee.galaxyvoice.core.action.MediaAction
+import com.mslee.galaxyvoice.core.action.SettingsPage
 import com.mslee.galaxyvoice.core.action.VolumeChange
 import java.time.LocalDateTime
 
@@ -48,7 +51,43 @@ sealed interface FastCommand {
     data class TapLabel(val label: String) : FastCommand
 
     data object Stop : FastCommand
+
+    // ---------- v0.2.0: AI 없이 되는 명령 ----------
+
+    /** 전화 걸기. 거는 직전에 반드시 사용자 확인을 받는다. */
+    data class Call(val to: Party) : FastCommand
+
+    /** 문자 작성 화면 열기. 보내기는 사용자가 직접 누른다. */
+    data class Sms(val to: Party, val body: String) : FastCommand
+
+    /** 지도 앱으로 목적지 열기. */
+    data class Navigate(val place: String) : FastCommand
+
+    data class Search(val where: SearchTarget, val query: String) : FastCommand
+
+    /** @param toggle 켜/끄라고 했을 때(앱이 직접 켜고 끌 수 없어 설정 화면만 연다). "켜"/"꺼" 또는 null. */
+    data class OpenSettings(val page: SettingsPage, val toggle: String? = null) : FastCommand
+
+    data class Global(val action: GlobalAction) : FastCommand
+
+    /** 화면을 위아래로 한 번 넘기기. */
+    data class ScrollScreen(val direction: Direction) : FastCommand
+
+    data class Info(val kind: InfoKind) : FastCommand
+
+    /** "뭐 할 수 있어?" */
+    data object Help : FastCommand
 }
+
+/** 전화·문자 받는 사람: 번호를 직접 말했거나 연락처 이름을 말했다. */
+sealed interface Party {
+    data class Number(val digits: String) : Party
+    data class Name(val name: String) : Party
+}
+
+enum class SearchTarget(val label: String) { WEB("인터넷"), YOUTUBE("유튜브"), MAP("지도") }
+
+enum class InfoKind { TIME, DATE, BATTERY }
 
 /**
  * 자주 쓰는 간단한 한국어 명령을 규칙으로 알아듣는다. 여기서 못 알아들은 말은 null을 돌려주고 AI가 맡는다.
@@ -62,6 +101,8 @@ object FastCommands {
         val tight = text.replace(" ", "")
 
         if (STOP.matches(tight)) return FastCommand.Stop
+        // "전화 걸지 마", "보내지 말고"처럼 하지 말라는 말은 무엇도 실행하지 않는다.
+        if (PhoneCommands.isNegative(text)) return null
         if (AUTO_SCROLL.matches(tight)) return FastCommand.AutoScroll
         if (MEDIA_NEXT.matches(tight)) return FastCommand.Media(MediaAction.NEXT)
         if (MEDIA_PREVIOUS.matches(tight)) return FastCommand.Media(MediaAction.PREVIOUS)
@@ -83,9 +124,35 @@ object FastCommands {
         if (text.contains("타이머")) parseTimer(text)?.let { return it }
         if (text.contains("알람") || text.contains("깨워")) parseAlarm(text, now)?.let { return it }
 
+        PhoneCommands.parse(text, tight)?.let { return it }
         parseOpenApp(text, apps)?.let { return it }
         return parseTapLabel(text)
     }
+
+    /**
+     * "카톡 열고 볼륨 올려"처럼 두 가지 이상을 이어 말한 명령을 나눈다.
+     * 나눈 조각이 모두 AI 없이 되는 명령일 때만 돌려준다. 하나라도 애매하면 null(나누지 않는다).
+     */
+    fun parseChain(raw: String, apps: AppIndex, now: LocalDateTime): List<Pair<String, FastCommand>>? {
+        val text = clean(raw)
+        if (text.isEmpty() || PhoneCommands.isNegative(text)) return null
+        val parts = Chain.split(text) ?: return null
+        if (parts.size !in 2..MAX_CHAIN) return null
+        val out = parts.map { part -> part to (parse(part, apps, now) ?: return null) }
+        out.forEachIndexed { i, (_, cmd) ->
+            when (cmd) {
+                // 화면을 보고 고르는 명령, 끝내는 말, 도움말은 이어 말하기에 섞지 않는다.
+                is FastCommand.TapLabel, FastCommand.Stop, FastCommand.Help -> return null
+                // 뒤에서 계속 도는 일은 맨 끝에만 둘 수 있다.
+                FastCommand.AutoScroll -> if (i != out.lastIndex) return null
+                else -> Unit
+            }
+        }
+        return out
+    }
+
+    /** 이어 말하기로 한 번에 시킬 수 있는 최대 개수. */
+    const val MAX_CHAIN = 4
 
     /**
      * 앞에 붙은 호칭("갤럭시야, …")을 떼어 낸다. 호칭만 말했으면 빈 문자열.
@@ -102,7 +169,7 @@ object FastCommands {
         return STOP.matches(tight) || CLOSING.matches(tight)
     }
 
-    private fun clean(raw: String): String =
+    internal fun clean(raw: String): String =
         stripWakeName(raw).replace(TRAILING_PUNCT, "").replace(SPACES, " ").trim()
 
     // ---------- 타이머 ----------

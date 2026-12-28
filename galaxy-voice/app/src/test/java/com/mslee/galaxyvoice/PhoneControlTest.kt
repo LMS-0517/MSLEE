@@ -347,11 +347,11 @@ class IgnoreTest {
 
     @Test
     fun `평소의 답은 그대로 읽는다`() = runTest {
-        val llm = FakeLlm(listOf(say("지금은 오후 두 시입니다.")))
+        val llm = FakeLlm(listOf(say("오늘은 맑습니다.")))
         val record = CommandRunner(FakePhone(home, "home", TEST_APPS), FakeUser(), SafetyPolicy(), { llm })
-            .run("지금 몇 시야", history = before)
+            .run("오늘 하늘 어때", history = before)
         assertFalse(record.ignored)
-        assertEquals("지금은 오후 두 시입니다.", record.spoken)
+        assertEquals("오늘은 맑습니다.", record.spoken)
     }
 
 }

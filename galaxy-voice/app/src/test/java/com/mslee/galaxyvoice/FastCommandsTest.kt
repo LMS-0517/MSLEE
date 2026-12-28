@@ -77,8 +77,6 @@ class FastCommandsTest {
     @Test
     fun `확실하지 않은 말은 AI에게 넘긴다`() {
         for (text in listOf(
-            "와이파이 켜줘",
-            "블루투스 꺼줘",
             "유튜브에서 아이유 노래 틀어줘",
             "카톡으로 김과장한테 10분 늦는다고 보내줘",
             "카카오 열어줘",

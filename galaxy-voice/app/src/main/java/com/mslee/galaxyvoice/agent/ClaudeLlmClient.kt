@@ -256,11 +256,22 @@ class ClaudeLlmClient(
                 is BadRequestException ->
                     if (detail.contains("credit balance", ignoreCase = true)) Kind.NO_CREDIT else Kind.BAD_REQUEST
                 is AnthropicServiceException -> if (e.statusCode() >= 500) Kind.OVERLOADED else Kind.BAD_REQUEST
-                is AnthropicIoException -> Kind.NETWORK
-                is java.io.IOException -> Kind.NETWORK
+                is AnthropicIoException, is java.io.IOException -> if (timedOut(e)) Kind.TIMEOUT else Kind.NETWORK
                 else -> Kind.OTHER
             }
             return LlmException(kind, "${e.javaClass.simpleName}: $detail", e)
+        }
+
+        /** 원인을 따라가며 시간 초과였는지 본다(연결은 됐는데 답이 오지 않은 경우). */
+        private fun timedOut(e: Throwable): Boolean {
+            var t: Throwable? = e
+            var depth = 0
+            while (t != null && depth++ < 8) {
+                if (t is java.net.SocketTimeoutException || t is java.io.InterruptedIOException && t.message?.contains("timeout", true) == true) return true
+                if (t.message?.contains("timed out", ignoreCase = true) == true || t.message?.contains("timeout", ignoreCase = true) == true) return true
+                t = t.cause
+            }
+            return false
         }
     }
 }
