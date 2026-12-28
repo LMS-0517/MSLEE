@@ -19,6 +19,8 @@ import javax.crypto.spec.GCMParameterSpec
 class SecureStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("secure", Context.MODE_PRIVATE)
 
+    private val connection = ConnectionStatus(context)
+
     val hasApiKey: Boolean get() = prefs.contains(KEY_API)
 
     /** 저장된 키. 없거나 풀 수 없으면 null(이때는 다시 입력받는다). */
@@ -39,6 +41,7 @@ class SecureStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val blob = cipher.iv + cipher.doFinal(key.trim().toByteArray(Charsets.UTF_8))
         prefs.edit { putString(KEY_API, Base64.encodeToString(blob, Base64.NO_WRAP)) }
+        connection.keyChanged()
         true
     } catch (e: Exception) {
         false
@@ -46,6 +49,7 @@ class SecureStore(context: Context) {
 
     fun clearApiKey() {
         prefs.edit { remove(KEY_API) }
+        connection.keyChanged()
     }
 
     /** 화면에 보여 줄 끝 4자리. 키 전체는 화면에 다시 보여 주지 않는다. */

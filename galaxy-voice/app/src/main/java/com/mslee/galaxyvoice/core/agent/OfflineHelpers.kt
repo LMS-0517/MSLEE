@@ -83,10 +83,15 @@ object ContactPick {
     /** "1번", "첫 번째", "김과장" 같은 답에서 고른 번호(0부터). 모르면 null. */
     fun choose(answer: String, options: List<Contact>): Int? {
         val a = norm(answer)
-        ORDINALS.forEachIndexed { i, words -> if (i < options.size && words.any { a.startsWith(it) }) return i }
+        if (REFUSE.containsMatchIn(a)) return null
+        val core = ANSWER_TAIL.replace(a, "")
+        ORDINALS.forEachIndexed { i, words -> if (i < options.size && (core in words || a in words)) return i }
         val byName = options.indices.filter { i -> norm(options[i].name).let { it.isNotEmpty() && (a.contains(it) || it.contains(a) && a.length >= 2) } }
         return byName.singleOrNull()
     }
+
+    private val REFUSE = Regex("아니|말고|몰라|없어|없다|취소|그만|둘다|다아니")
+    private val ANSWER_TAIL = Regex("(?:이요|요|으로해줘|로해줘|으로해|로해|으로|로|거요|거|걸로|이에요|예요|입니다|이야|야)$")
 
     private fun isMobile(c: Contact): Boolean =
         c.type.contains("휴대") || c.type.contains("mobile", ignoreCase = true) || c.number.filter(Char::isDigit).startsWith("01")

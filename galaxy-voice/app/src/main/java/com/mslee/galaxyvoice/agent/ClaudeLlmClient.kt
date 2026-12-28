@@ -64,13 +64,20 @@ class ClaudeLlmClient(
 ) : LlmClient {
 
     /** 처음 쓸 때 만든다. SDK를 불러오다 생기는 문제도 [guard] 안에서 잡히게 하려는 것이다. */
-    private val client: AnthropicClient by lazy {
+    private val clientLazy = lazy {
         AnthropicOkHttpClient.builder()
             .apiKey(apiKey)
             .timeout(timeout)
             .maxRetries(maxRetries)
             .apply { if (baseUrl != null) baseUrl(baseUrl) }
             .build()
+    }
+
+    private val client: AnthropicClient by clientLazy
+
+    /** 다 쓴 클라이언트의 연결을 닫는다(한 번 쓰고 버리는 키 확인·연결 시험용). */
+    fun close() {
+        if (clientLazy.isInitialized()) runCatching { client.close() }
     }
 
     override fun newSession(system: String, tools: List<ToolSpec>): LlmSession = guard { Session(system, tools) }
@@ -88,6 +95,23 @@ class ClaudeLlmClient(
             turn.stop == StopKind.REFUSAL -> "(요청이 거절됨)"
             turn.toolCalls.isNotEmpty() -> "(도구 호출: ${turn.toolCalls.first().name})"
             else -> "(빈 응답)"
+        }
+    }
+
+    /**
+     * 요금 없는 키 확인: 모델 목록을 한 개만 받아 본다(메시지를 보내지 않으므로 토큰이 들지 않는다).
+     * 키가 맞는지, 인터넷과 서버에 닿는지만 알 수 있고 크레딧은 알 수 없다.
+     */
+    suspend fun checkKey() {
+        try {
+            runInterruptible(Dispatchers.IO) {
+                client.models().list(com.anthropic.models.models.ModelListParams.builder().limit(1L).build())
+            }
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            throw toLlmException(e)
+        } catch (e: LinkageError) {
+            throw LlmException(LlmException.Kind.OTHER, "Claude SDK를 이 기기에서 불러오지 못했습니다: $e", e)
         }
     }
 

@@ -3,6 +3,7 @@ package com.mslee.galaxyvoice.core.agent
 import com.mslee.galaxyvoice.core.action.AppIndex
 import com.mslee.galaxyvoice.core.action.ContactLookup
 import com.mslee.galaxyvoice.core.action.DIALER_ONLY
+import com.mslee.galaxyvoice.core.action.GlobalAction
 import com.mslee.galaxyvoice.core.action.Device
 import com.mslee.galaxyvoice.core.action.Direction
 import com.mslee.galaxyvoice.core.safety.Category
@@ -91,7 +92,7 @@ class CommandRunner(
             }
             Shortcuts.match(command, shortcuts())?.let { return finish(runShortcut(command, it)) }
             val apps = AppIndex(device.installedApps())
-            if (alternatives.isNotEmpty()) {
+            if (alternatives.isNotEmpty() && !FastCommands.isNegative(command)) {
                 val picked = FastCommands.stripWakeName(
                     CommandPicker.pick(listOf(rawCommand) + alternatives, apps, now()) { device.snapshot() },
                 )
@@ -352,6 +353,9 @@ class CommandRunner(
                 }
             }
             is FastCommand.Global -> {
+                if (fast.action == GlobalAction.SCREENSHOT && device.snapshot().blocked) {
+                    return CommandRecord(command, CommandRecord.Kind.FAST, Status.REFUSED, "이 앱은 안전을 위해 캡처하지 않습니다.", steps = 1)
+                }
                 val r = device.globalAction(fast.action)
                 r.ok to if (r.ok) "" else "${fast.action.label}을(를) 하지 못했습니다."
             }

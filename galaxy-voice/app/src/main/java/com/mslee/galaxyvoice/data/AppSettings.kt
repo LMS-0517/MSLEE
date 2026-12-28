@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.core.content.edit
 import com.mslee.galaxyvoice.agent.ClaudeLlmClient
 import com.mslee.galaxyvoice.core.agent.AgentConfig
+import com.mslee.galaxyvoice.core.agent.Shortcut
+import com.mslee.galaxyvoice.core.agent.Shortcuts
 import com.mslee.galaxyvoice.core.safety.BlockedApps
 import com.mslee.galaxyvoice.core.voice.WakeSensitivity
 
@@ -177,6 +179,11 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit { putInt("bubble_y", value) }
 
     fun blockedApps() = BlockedApps(extraBlocked, allowed, app.packageName)
+
+    /** 자주 쓰는 동작(이름 붙인 명령 묶음). */
+    var shortcuts: List<Shortcut>
+        get() = Shortcuts.decode(prefs.getString("shortcuts", null))
+        set(value) = prefs.edit { putString("shortcuts", Shortcuts.encode(value)) }
 
     /** 글로 된 화면만으로 알 수 없을 때 화면 사진을 찍어 Claude에게 보여 줄지. */
     var screenPhotos: Boolean

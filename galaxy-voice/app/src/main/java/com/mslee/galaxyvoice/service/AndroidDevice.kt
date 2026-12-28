@@ -6,6 +6,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.BatteryManager
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -502,7 +503,7 @@ class AndroidDevice(
     // ── v0.2.0: AI 없이 되는 명령 ─────────────────────────────
 
     override suspend fun openUri(uri: String, packageName: String?): ActionResult = start(
-        Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply { if (packageName != null) setPackage(packageName) },
+        Intent(Intent.ACTION_VIEW, uri.toUri()).apply { if (packageName != null) setPackage(packageName) },
         "열 수 있는 앱이 없습니다",
     )
 
@@ -516,7 +517,8 @@ class AndroidDevice(
             SettingsPage.BATTERY -> Intent.ACTION_POWER_USAGE_SUMMARY
             SettingsPage.LOCATION -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
             SettingsPage.APPS -> Settings.ACTION_APPLICATION_SETTINGS
-            SettingsPage.NOTIFICATIONS -> Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS
+            SettingsPage.NOTIFICATIONS ->
+                if (android.os.Build.VERSION.SDK_INT >= 33) Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS else "android.settings.NOTIFICATION_SETTINGS"
             SettingsPage.ACCESSIBILITY -> Settings.ACTION_ACCESSIBILITY_SETTINGS
             SettingsPage.DATA -> Settings.ACTION_DATA_USAGE_SETTINGS
             SettingsPage.AIRPLANE -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
@@ -561,7 +563,8 @@ class AndroidDevice(
                     val display = c.getString(0) ?: continue
                     val number = c.getString(1) ?: continue
                     val type = ContactsContract.CommonDataKinds.Phone.getTypeLabel(service.resources, c.getInt(2), c.getString(3)).toString()
-                    found += Contact(display, number.filter { it.isDigit() || it == '+' }, type)
+                    val dial = dialable(number)
+                    if (dial.any { it.isDigit() }) found += Contact(display, dial, type)
                 }
             }
         } catch (e: Exception) {
@@ -572,7 +575,9 @@ class AndroidDevice(
 
     override suspend fun call(number: String): ActionResult {
         val uri = Uri.fromParts("tel", number, null)
-        val canCall = service.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        // 짧은 번호(112·119 같은 긴급·특수 번호)는 시스템이 전화 화면으로 돌리므로 처음부터 전화 화면을 연다.
+        val canCall = service.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+            number.count { it.isDigit() } > 4
         if (canCall) {
             val r = start(Intent(Intent.ACTION_CALL, uri), "전화를 걸 수 없습니다")
             if (r.ok) return r
@@ -581,6 +586,12 @@ class AndroidDevice(
         val r = start(Intent(Intent.ACTION_DIAL, uri), "전화 앱이 없습니다")
         return if (r.ok) ActionResult(true, DIALER_ONLY) else r
     }
+
+    /** 전화 걸 때 쓰는 글자만 남긴다(내선 쉼표·대기·*·#은 지키고, 띄어쓰기·괄호·하이픈은 뺀다). */
+    private fun dialable(raw: String): String =
+        raw.map { c -> when (c) { 'p', 'P' -> ','; 'w', 'W' -> ';'; else -> c } }
+            .filter { it.isDigit() || it in "+*#,;" }
+            .joinToString("")
 
     override suspend fun composeSms(number: String, body: String): ActionResult = start(
         Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", body),

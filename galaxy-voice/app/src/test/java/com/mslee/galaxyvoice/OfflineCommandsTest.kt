@@ -388,4 +388,78 @@ class OfflineCommandsTest {
         assertFalse(phone.actions.any { it.startsWith("call:") })
         assertTrue(r.declined)
     }
+
+    // ───────── 검토에서 찾은 오해석 (다시 생기지 않게) ─────────
+
+    @Test
+    fun `혼잣말이나 남의 말을 문자로 보내지 않는다`() {
+        for (text in listOf(
+            "엄마한테 문자 보내야 돼", "엄마한테 문자 보내야겠다", "엄마한테 문자 보내면 돼", "엄마한테 문자 보내라고 했어",
+            "엄마한테 문자 보내는 중", "엄마한테 이 사진 문자로 보내줘",
+        )) {
+            assertFalse(text, parse(text) is FastCommand.Sms)
+        }
+        // 뒤에 다른 명령이 이어지면 문자 내용으로 삼지 않는다.
+        assertFalse(parse("엄마한테 문자 보내고 전화해") is FastCommand.Sms)
+        assertEquals(FastCommand.Sms(Party.Name("엄마"), "고마워"), parse("엄마한테 문자 보내 고마워"))
+    }
+
+    @Test
+    fun `길이나 안내 방식을 꾸미는 말은 목적지로 보지 않는다`() {
+        for (text in listOf(
+            "다른 길 알려줘", "빠른 길 찾아줘", "지름길 알려줘", "최단 경로 알려줘", "돌아가는 길 알려줘",
+            "아까 그 경로 알려줘", "지금 가는 길", "한국어로 안내해 줘", "음성으로 안내해줘", "소리로 안내해 줘",
+            "네이버 지도 길찾기", "위치 켜고 카카오내비 켜",
+        )) {
+            assertFalse(text, parse(text) is FastCommand.Navigate)
+        }
+    }
+
+    @Test
+    fun `내비 앱 이름은 길찾기가 아니라 앱 열기다`() {
+        val withNavi = AppIndex(TEST_APPS + com.mslee.galaxyvoice.core.action.AppEntry("카카오내비", "com.locnall.KimGiSa"))
+        val p = FastCommands.parse("카카오내비 켜줘", withNavi, now)
+        assertTrue("$p", p is FastCommand.OpenApp)
+    }
+
+    @Test
+    fun `때나 장소를 사람 이름으로 보지 않는다`() {
+        for (text in listOf(
+            "나중에 전화해", "다음에 전화해", "회사로 전화해", "집으로 전화해", "학교에 전화해",
+            "그냥 전화해", "얼른 전화해", "내일 엄마한테 전화해", "이따 엄마한테 전화해",
+        )) {
+            assertFalse("$text → ${parse(text)}", parse(text) is FastCommand.Call)
+        }
+        // 번호 뒤의 "로"는 그대로 된다.
+        assertEquals(FastCommand.Call(Party.Number("01012345678")), parse("010-1234-5678로 전화해"))
+    }
+
+    @Test
+    fun `하지 말라는 말은 다른 음성 후보로 바꿔 실행하지 않는다`() = runTest {
+        val phone = phone()
+        val r = CommandRunner(phone, FakeUser(), SafetyPolicy(), { null }, now = { now })
+            .run("카톡 열지 마", alternatives = listOf("카톡 열어"))
+        assertFalse(phone.actions.contains("open:com.kakao.talk"))
+        assertTrue(r.status != Status.DONE || phone.actions.isEmpty())
+    }
+
+    @Test
+    fun `되묻기에 아니라고 하면 아무도 고르지 않는다`() {
+        val options = listOf(Contact("이민수", "01011112222"), Contact("이민수 팀장", "01033334444"))
+        for (answer in listOf("둘 다 아니야", "하나도 몰라", "이번 거 말고", "취소")) {
+            assertNull(answer, com.mslee.galaxyvoice.core.agent.ContactPick.choose(answer, options))
+        }
+        assertEquals(1, com.mslee.galaxyvoice.core.agent.ContactPick.choose("2번", options))
+        assertEquals(0, com.mslee.galaxyvoice.core.agent.ContactPick.choose("첫 번째요", options))
+        assertEquals(1, com.mslee.galaxyvoice.core.agent.ContactPick.choose("팀장", options))
+    }
+
+    @Test
+    fun `금융 앱 화면은 캡처하지 않는다`() = runTest {
+        val bank = mapOf("bank" to ScreenSnapshot("viva.republica.toss", "토스", emptyList(), blocked = true))
+        val phone = FakePhone(bank, "bank", TEST_APPS)
+        val r = runner(phone).run("화면 캡처")
+        assertEquals(Status.REFUSED, r.status)
+        assertFalse(phone.actions.contains("global:SCREENSHOT"))
+    }
 }

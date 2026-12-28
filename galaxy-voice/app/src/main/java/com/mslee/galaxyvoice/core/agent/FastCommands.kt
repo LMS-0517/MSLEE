@@ -124,7 +124,10 @@ object FastCommands {
         if (text.contains("타이머")) parseTimer(text)?.let { return it }
         if (text.contains("알람") || text.contains("깨워")) parseAlarm(text, now)?.let { return it }
 
-        PhoneCommands.parse(text, tight)?.let { return it }
+        val phone = PhoneCommands.parse(text, tight)
+        // "카카오내비 켜줘"처럼 깔린 앱 이름이면 길찾기가 아니라 앱 열기다.
+        if (phone is FastCommand.Navigate) parseOpenApp(text, apps)?.let { return it }
+        phone?.let { return it }
         parseOpenApp(text, apps)?.let { return it }
         return parseTapLabel(text)
     }
@@ -158,6 +161,9 @@ object FastCommands {
      * 앞에 붙은 호칭("갤럭시야, …")을 떼어 낸다. 호칭만 말했으면 빈 문자열.
      * "갤럭시 스토어 열어줘"처럼 앱 이름의 일부일 수 있어, "야/아"나 쉼표가 붙은 경우만 호칭으로 본다.
      */
+    /** 하지 말라는 말인지("전화 걸지 마"). 이런 말은 다른 음성 후보로 바꿔 실행하지도 않는다. */
+    fun isNegative(raw: String): Boolean = PhoneCommands.isNegative(clean(raw))
+
     fun stripWakeName(raw: String): String = raw.trim().replace(WAKE_NAME, "").trim()
 
     /**

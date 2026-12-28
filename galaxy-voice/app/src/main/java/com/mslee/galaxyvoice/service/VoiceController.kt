@@ -35,6 +35,8 @@ import com.mslee.galaxyvoice.core.voice.Echo
 import com.mslee.galaxyvoice.core.voice.Utterance
 import com.mslee.galaxyvoice.core.voice.WakeDetector
 import com.mslee.galaxyvoice.data.AppSettings
+import com.mslee.galaxyvoice.core.agent.TrackedLlmClient
+import com.mslee.galaxyvoice.data.ConnectionStatus
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
 import com.mslee.galaxyvoice.data.MicPath
@@ -103,7 +105,8 @@ class VoiceController(
     private var routine: Routine? = null
     private var routineJob: Job? = null
     private var command = ""
-    private var llm: Triple<String, String, ClaudeLlmClient>? = null
+    private var llm: Triple<String, String, LlmClient>? = null
+    private val connection = ConnectionStatus(service)
 
     /** 이번 명령을 듣고 확인받는 동안 일어난 일(들은 말, 메아리로 버린 말, 실패 이유). 명령 기록에 함께 남긴다. */
     private val notes = ArrayList<String>()
@@ -481,6 +484,7 @@ class VoiceController(
         policy = SafetyPolicy(settings.blockedApps()),
         llm = ::llmClient,
         config = settings::agentConfig,
+        shortcuts = { settings.shortcuts },
         onRecord = { record ->
             val withNotes = if (notes.isEmpty()) {
                 record
@@ -526,7 +530,15 @@ class VoiceController(
         val key = secure.apiKey() ?: return null
         val model = settings.model
         llm?.let { (k, m, client) -> if (k == key && m == model) return client }
-        return ClaudeLlmClient(key, model).also { llm = Triple(key, model, it) }
+        // 성공·실패만 기록해 첫 화면의 연결 상태에 쓴다(대화 내용은 기록하지 않는다).
+        // 키를 바꾼 뒤에 끝난 옛 키의 요청은 새 키의 결과로 치지 않는다.
+        val createdAt = System.currentTimeMillis()
+        val tracked = TrackedLlmClient(
+            ClaudeLlmClient(key, model),
+            onOk = { if (createdAt >= connection.keySavedAt) connection.recordOk() },
+            onFail = { e -> if (createdAt >= connection.keySavedAt) connection.recordFail(e) },
+        )
+        return tracked.also { llm = Triple(key, model, it) }
     }
 
     private fun note(text: String) {

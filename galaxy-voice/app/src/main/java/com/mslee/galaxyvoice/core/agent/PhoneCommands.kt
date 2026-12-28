@@ -92,7 +92,7 @@ internal object PhoneCommands {
     // ---------- 전화·문자 ----------
 
     private fun parseCall(text: String): FastCommand? {
-        CALL_VERB.matchEntire(text)?.let { m -> return party(m.groupValues[1], numberParticleOk = true)?.let { FastCommand.Call(it) } }
+        CALL_VERB.matchEntire(text)?.let { m -> return party(m.groupValues[1] + m.groupValues[2], numberParticleOk = true)?.let { FastCommand.Call(it) } }
         CALL_TO.matchEntire(text)?.let { m -> return party(m.groupValues[1], numberParticleOk = false)?.let { FastCommand.Call(it) } }
         return null
     }
@@ -101,11 +101,14 @@ internal object PhoneCommands {
         if (OTHER_MESSENGER.containsMatchIn(text)) return null
         SMS_QUOTE.matchEntire(text)?.let { m ->
             val to = party(m.groupValues[1], numberParticleOk = true) ?: return null
+            if (MEDIA.containsMatchIn(m.groupValues[2])) return null
             return FastCommand.Sms(to, body(m.groupValues[2]))
         }
         SMS_PLAIN.matchEntire(text)?.let { m ->
             val to = party(m.groupValues[1], numberParticleOk = true) ?: return null
-            return FastCommand.Sms(to, body(m.groupValues[2]))
+            val rest = m.groupValues[2]
+            if (MEDIA.containsMatchIn(rest)) return null
+            return FastCommand.Sms(to, body(rest))
         }
         return null
     }
@@ -133,6 +136,8 @@ internal object PhoneCommands {
         val words = t.split(Regex("\\s+"))
         if (words.size > 2 || words.any { w -> NOT_NAME_ENDINGS.any { w.endsWith(it) } }) return null
         if (t.length > MAX_NAME || t.any { it.isDigit() } || t in NOT_A_PERSON || NOT_A_PERSON_PART.containsMatchIn(t)) return null
+        // "내일 엄마한테", "이따 전화해"처럼 때를 말하면 지금 할 일이 아니다(Claude가 판단한다).
+        if (words.any { it in NOT_A_PERSON || it in TIME_WORDS }) return null
         return Party.Name(t)
     }
 
@@ -189,6 +194,10 @@ internal object PhoneCommands {
             }
         }
         if (t.isEmpty() || t.length > MAX_PLACE || t in VAGUE_PLACE) return null
+        // "다른 길", "빠른 길", "음성으로 안내"처럼 길이나 안내 방식을 꾸미는 말은 목적지가 아니다.
+        val words = t.split(Regex("\\s+"))
+        if (words.any { it in NOT_PLACE } || NOT_PLACE_PART.containsMatchIn(t)) return null
+        if (words.size == 1 && t.length >= 2 && t.last() in "는른운던ㄴ" ) return null
         return t
     }
 
@@ -238,16 +247,23 @@ internal object PhoneCommands {
         "다시", "나", "저", "내", "아무", "아무나", "누구", "누구한테", "그", "이", "그사람", "그 사람", "여기", "거기", "저기",
         "영상", "영상통화", "지금", "빨리", "좀", "한번", "한 번", "또", "방금", "아까",
     )
+    private val TIME_WORDS = setOf(
+        "나중", "나중에", "다음", "다음에", "이따", "이따가", "있다가", "내일", "오늘", "모레", "지금", "바로", "먼저", "꼭", "그냥", "얼른", "빨리",
+        "아침", "아침에", "저녁", "저녁에", "밤", "밤에", "점심", "점심에", "주말", "주말에", "언제", "매일", "집", "회사", "학교", "사무실",
+    )
     private val NOT_A_PERSON_PART = Regex("영상|화상|페이스톡|보이스톡|카톡|카카오|문자|메시지|전화|통화")
 
     private const val CALL_WORD = "(?:전화|통화)"
-    private val CALL_VERB = Regex("^(.+?)\\s*(?:한테|에게|께|에|으로|로)?\\s*${CALL_WORD}\\s*(?:를|좀)?\\s*(?:좀\\s*)?(?:걸어|해|연결해|넣어|부탁해|드려|걸기)\\s*(?:줘|줘요|주세요|줄래|줄래요|주라|봐|봐요)?$")
+    private val CALL_VERB = Regex("^(.+?)\\s*(한테|에게|께|에|으로|로)?\\s*${CALL_WORD}\\s*(?:를|좀)?\\s*(?:좀\\s*)?(?:걸어|해|연결해|넣어|부탁해|드려|걸기)\\s*(?:줘|줘요|주세요|줄래|줄래요|주라|봐|봐요)?$")
     private val CALL_TO = Regex("^(.+?)\\s*(?:한테|에게|께)\\s*${CALL_WORD}$")
 
     private const val SMS_WORD = "(?:문자메시지|문자|메시지|메세지|문자 메시지)"
     private const val SMS_VERB = "(?:보내|해|남겨|써|전해|보내기)\\s*(?:줘|줘요|주세요|줄래|줄래요|주라|봐|봐요)?"
     private val SMS_QUOTE = Regex("^(.+?(?:한테|에게|께|으로|로))\\s+(.+?)\\s*(?:이라고|라고)?\\s*${SMS_WORD}\\s*(?:를|로)?\\s*(?:좀\\s*)?$SMS_VERB$")
-    private val SMS_PLAIN = Regex("^(.+?(?:한테|에게|께|으로|로))\\s*${SMS_WORD}\\s*(?:를)?\\s*(?:좀\\s*)?$SMS_VERB\\s*[,:]?\\s*(.*)$")
+    /** 내용은 보내라는 말 뒤에 띄어 쓰거나 쉼표를 찍고 말한 것만 받는다("보내야 돼", "보내라고 했어"는 명령이 아니다). */
+    private val SMS_PLAIN = Regex("^(.+?(?:한테|에게|께|으로|로))\\s*${SMS_WORD}\\s*(?:를)?\\s*(?:좀\\s*)?$SMS_VERB(?:\\s*[,:]\\s*|\\s+|$)(.*)$")
+    /** 사진·파일처럼 문자 앱에서 직접 골라야 하는 것은 화면을 봐야 한다. */
+    private val MEDIA = Regex("사진|동영상|영상|파일|링크|위치|캡처|스샷|녹음")
     private val OTHER_MESSENGER = Regex("카톡|카카오톡|텔레그램|라인으로|인스타|디엠|DM|페이스북|메신저")
     private val QUOTED = Regex("^[\"'“‘「](.+?)[\"'”’」](?:이?라고)?$")
 
@@ -256,6 +272,13 @@ internal object PhoneCommands {
     private val NAV_ROAD = Regex("^(.+?)\\s*(?:까지|으로|로)?\\s*길\\s*(?:좀\\s*)?(?:찾아|알려|안내해|보여)$TP$")
     private val NAV_WORD = Regex("^(.+?)\\s*(?:까지|으로|로)?\\s*(?:길\\s*찾기|길\\s*안내|내비|네비|내비게이션|네비게이션)\\s*(?:해|켜|시작|실행|시작해)?$TP$")
     private val NAV_GUIDE = Regex("^(.+?)\\s*(?:까지|으로|로)\\s*(?:안내|길안내)\\s*(?:해|시작해)?$TP$")
+    private val NOT_PLACE = setOf(
+        "다른", "빠른", "느린", "가까운", "최단", "최적", "지름", "돌아", "아까", "아까그", "지금", "그", "이", "저", "새", "새로운",
+        "한국어", "영어", "일본어", "중국어", "음성", "소리", "목소리", "말", "화면", "자세히", "천천히", "큰", "작은", "좋은", "편한",
+        "안", "막히는", "안막히는", "무료", "유료", "고속도로", "국도", "추천", "다음", "이전", "원래", "평소",
+    )
+    /** 앱 이름이나 이어 말한 명령이 섞인 말은 목적지가 아니다. */
+    private val NOT_PLACE_PART = Regex("카카오|네이버|구글|티맵|T맵|tmap|원내비|아이나비|지도|내비|네비|켜고|열고|끄고|하고", RegexOption.IGNORE_CASE)
     private val VAGUE_PLACE = setOf("여기", "거기", "저기", "그곳", "이곳", "저곳", "그", "이", "저", "집", "회사", "어디", "다음", "목적지", "그쪽")
 
     private val WEATHER = Regex("^(?:오늘|내일)?(?:의)?날씨(?:가|는|좀)?(?:어때|어떄|어떤가요|어떻게돼|알려$P|검색해$P)?\\??$")

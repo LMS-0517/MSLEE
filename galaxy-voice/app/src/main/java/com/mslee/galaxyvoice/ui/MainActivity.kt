@@ -1,13 +1,22 @@
 package com.mslee.galaxyvoice.ui
 
 import android.content.Intent
+import androidx.core.net.toUri
+import android.provider.Settings
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.mslee.galaxyvoice.R
+import com.mslee.galaxyvoice.agent.ClaudeLlmClient
+import com.mslee.galaxyvoice.core.agent.ConnState
+import com.mslee.galaxyvoice.core.agent.Connection
+import com.mslee.galaxyvoice.core.agent.LlmException
 import com.mslee.galaxyvoice.data.AppSettings
+import com.mslee.galaxyvoice.data.ConnectionStatus
+import com.mslee.galaxyvoice.service.Net
 import com.mslee.galaxyvoice.data.CommandLog
 import com.mslee.galaxyvoice.data.LogEntry
 import com.mslee.galaxyvoice.data.ExitLog
@@ -18,7 +27,10 @@ import com.mslee.galaxyvoice.databinding.ItemLogBinding
 import com.mslee.galaxyvoice.service.VoiceAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,7 +40,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settings: AppSettings
     private lateinit var secure: SecureStore
     private lateinit var log: CommandLog
+    private lateinit var connection: ConnectionStatus
     private var logUpdates: Job? = null
+    private val scope = MainScope()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,9 +52,12 @@ class MainActivity : AppCompatActivity() {
         settings = AppSettings(this)
         secure = SecureStore(this)
         log = CommandLog(this)
+        connection = ConnectionStatus(this)
 
         binding.setupButton.setOnClickListener { openSetup() }
         binding.settingsButton.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        binding.shortcutsButton.setOnClickListener { startActivity(Intent(this, ShortcutsActivity::class.java)) }
+        binding.connCheck.setOnClickListener { checkKey() }
         binding.runButton.setOnClickListener { runTyped() }
         binding.micButton.setOnClickListener {
             val service = VoiceAccessibilityService.instance
@@ -68,7 +85,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         logUpdates = CoroutineScope(Dispatchers.Main.immediate).launch {
-            CommandLog.changes.collect { refreshLog() }
+            launch { CommandLog.changes.collect { refreshLog() } }
+            ConnectionStatus.updates.collect { refreshConnection() }
         }
     }
 
@@ -98,7 +116,88 @@ class MainActivity : AppCompatActivity() {
         service.controller.runTyped(text)
     }
 
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    /**
+     * Claude 연결 상태. 실제 명령의 성공·실패 기록과 폰의 인터넷 상태로만 정한다
+     * (이 화면을 열 때 요금이 드는 요청을 보내지 않는다).
+     */
+    private fun refreshConnection() {
+        val facts = connection.facts(secure.hasApiKey, Net.online(this))
+        val state = Connection.derive(facts)
+        binding.connTitle.text = "AI 연결: ${state.title}"
+        binding.connTitle.setTextColor(getColor(when (state) { ConnState.OK -> R.color.ok; ConnState.UNKNOWN -> R.color.working; else -> R.color.warn }))
+        binding.connDetail.text = buildString {
+            append(Connection.keyCheckNote(facts) ?: state.advice)
+            append("\n마지막 성공: ").append(if (facts.lastOkAt > 0) LogText.time(facts.lastOkAt) else "없음")
+            facts.lastFailKind?.let { kind ->
+                if (facts.lastFailAt > 0) append("\n마지막 실패: ").append(LogText.time(facts.lastFailAt)).append(" · ").append(Connection.failLabel(kind))
+            }
+        }
+        val (label, action) = when (state) {
+            ConnState.NO_KEY -> "키 입력" to { Ui.askApiKey(this, secure) { refresh() } }
+            ConnState.BAD_KEY -> "키 다시 입력" to { Ui.askApiKey(this, secure) { refresh() } }
+            ConnState.NO_CREDIT -> "결제 화면 열기" to { openLink(BILLING_URL) }
+            ConnState.OFFLINE -> "인터넷 설정" to { openInternetSettings() }
+            else -> null to {}
+        }
+        binding.connAction.visibility = if (label == null) View.GONE else View.VISIBLE
+        binding.connAction.text = label.orEmpty()
+        binding.connAction.setOnClickListener { action() }
+        binding.connCheck.visibility = if (secure.hasApiKey && state != ConnState.OFFLINE) View.VISIBLE else View.GONE
+    }
+
+    /** 요금 없는 키 확인(모델 목록만 받아 본다). 크레딧은 알 수 없다. */
+    private fun checkKey() {
+        val key = secure.apiKey() ?: return refreshConnection()
+        binding.connCheck.isEnabled = false
+        binding.connTitle.text = "AI 연결: 확인 중…"
+        val startedAt = System.currentTimeMillis()
+        scope.launch {
+            val client = ClaudeLlmClient(key, settings.model)
+            try {
+                client.checkKey()
+                if (startedAt >= connection.keySavedAt) connection.recordKeyChecked()
+                Ui.toast(this@MainActivity, "키가 맞습니다. 크레딧은 다음 명령에서 확인됩니다.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LlmException) {
+                if (startedAt >= connection.keySavedAt) connection.recordFail(e)
+                Ui.toast(this@MainActivity, e.spoken())
+            } catch (e: Exception) {
+                Ui.toast(this@MainActivity, "확인하지 못했습니다: ${e.javaClass.simpleName}")
+            } finally {
+                client.close()
+            }
+            binding.connCheck.isEnabled = true
+            refreshConnection()
+        }
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (e: Exception) {
+            Ui.toast(this, "브라우저를 열 수 없습니다.")
+        }
+    }
+
+    private fun openInternetSettings() {
+        for (intent in listOf(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY), Intent(Settings.ACTION_WIRELESS_SETTINGS))) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: Exception) {
+                // 다음 것을 연다
+            }
+        }
+    }
+
     private fun refresh() {
+        refreshConnection()
         val serviceOn = VoiceAccessibilityService.instance != null
         val hasKey = secure.hasApiKey
         binding.statusLine.text = buildString {
@@ -111,7 +210,7 @@ class MainActivity : AppCompatActivity() {
         val missing = when {
             !serviceOn && !hasKey -> "아직 준비가 끝나지 않았습니다. 설치 점검에서 접근성 서비스를 켜고 Claude API 키를 입력해 주세요."
             !serviceOn -> "접근성 서비스가 꺼져 있어 화면을 조작할 수 없습니다. 설치 점검에서 켜 주세요."
-            !hasKey -> "Claude API 키가 없습니다. 앱 열기·볼륨 같은 빠른 명령만 동작합니다."
+            !hasKey -> null // 연결 상태 칸에서 알린다
             else -> null
         }
         if (ExitLog.collect(this, settings)) VoiceAccessibilityService.instance?.applySettings()
@@ -132,6 +231,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.notice.visibility = if (missing == null && exits.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private companion object {
+        const val BILLING_URL = "https://platform.claude.com/settings/billing"
     }
 
     private suspend fun refreshLog() {
