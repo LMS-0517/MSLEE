@@ -59,7 +59,6 @@ class SetupActivity : AppCompatActivity() {
         binding.rowBattery.action.setOnClickListener {
             open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }
-        binding.rowPhone.action.setOnClickListener { requestPhone() }
         binding.rowAssistant.action.setOnClickListener {
             open(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS), Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         }
@@ -134,18 +133,6 @@ class SetupActivity : AppCompatActivity() {
             "열기",
         )
 
-        val contacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-        val calls = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
-        row(
-            binding.rowPhone, contacts && calls, "6. 연락처·전화 (선택)",
-            when {
-                contacts && calls -> "허용됨. ‘엄마한테 전화해’처럼 이름으로 전화·문자할 수 있습니다(확인 후)."
-                contacts -> "연락처만 허용됨. 전화는 번호를 채운 전화 화면까지만 열고, 통화 버튼은 직접 누릅니다."
-                else -> "이름으로 전화·문자하려면 연락처 권한이 필요합니다. 연락처는 폰 안에서만 찾고 Claude에게 보내지 않습니다. 허용하지 않아도 다른 기능은 그대로 됩니다."
-            },
-            if (contacts && calls) "확인" else "허용",
-        )
-
         binding.result.text = results.ifBlank { "시험 결과가 여기에 표시됩니다." }
         binding.shareResult.visibility = if (results.isBlank()) View.GONE else View.VISIBLE
     }
@@ -183,26 +170,8 @@ class SetupActivity : AppCompatActivity() {
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
     }
 
-    private fun requestPhone() {
-        val missing = arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) {
-            openAppInfo()
-            return
-        }
-        requestPermissions(missing.toTypedArray(), REQUEST_PHONE)
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_PHONE) {
-            val refusedForGood = permissions.indices.any { i ->
-                grantResults.getOrNull(i) != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(permissions[i])
-            }
-            if (refusedForGood) Ui.toast(this, "다시 허용하려면 앱 정보 > 권한에서 연락처·전화를 켜 주세요.")
-            refresh()
-            return
-        }
         if (requestCode != REQUEST_MIC) return
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
@@ -285,7 +254,6 @@ class SetupActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_MIC = 1
-        private const val REQUEST_PHONE = 2
         private const val KEY_RESULTS = "results"
 
         /** 서비스가 시험을 마치고 이 화면으로 돌아오며 남기는 결과. */

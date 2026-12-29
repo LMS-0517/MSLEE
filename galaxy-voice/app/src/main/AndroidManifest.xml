@@ -9,10 +9,8 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- 첫 화면의 연결 상태: 지금 인터넷에 연결되어 있는지(요금 없는 확인) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- "엄마한테 전화해": 연락처에서 이름으로 번호 찾기(폰 안에서만, 선택 권한) -->
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <!-- 확인받은 뒤 바로 전화 걸기(선택 권한. 거부하면 번호를 채운 전화 화면만 연다) -->
-    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- 연락처·전화 권한(READ_CONTACTS, CALL_PHONE)은 넣지 않는다. 접근성 앱에 이 권한이 함께 있으면
+         삼성의 보이스피싱 방지 기능이 설치를 막는다(v0.2.0에서 확인). 전화는 번호를 채운 전화 화면까지만 연다. -->
     <!-- 절전 기능이 서비스를 끄지 않도록 사용자에게 요청 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 

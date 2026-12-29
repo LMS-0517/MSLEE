@@ -134,6 +134,10 @@ class CommandRunner(
             is FastCommand.TapLabel -> tapByLabel(command, fast.label)?.let { return it }
             // 켜고 끄기는 Claude가 화면에서 직접 누를 수 있다. Claude를 쓸 수 없을 때만 그 설정 화면을 열어 준다.
             is FastCommand.OpenSettings -> if (fast.toggle == null || llm() == null) return runFast(command, fast, apps)
+            // 이름으로 전화·문자: 연락처를 읽을 수 없으면 Claude가 전화·문자 앱 화면에서 찾는다(v0.1.x와 같은 방식,
+            // 통화·전송 직전 확인은 그대로). Claude도 없으면 번호로 말해 달라고 한다.
+            is FastCommand.Call -> if (!needsScreenLookup(fast.to) || llm() == null) return runFast(command, fast, apps)
+            is FastCommand.Sms -> if (!needsScreenLookup(fast.to) || llm() == null) return runFast(command, fast, apps)
             // 미디어 키가 먹지 않으면(받을 음악 앱이 없음) Claude가 화면을 보고 직접 틀거나 넘긴다.
             is FastCommand.Media -> {
                 val record = runFast(command, fast, apps)
@@ -164,6 +168,9 @@ class CommandRunner(
             out.steps, out.usage, out.trace, ignored = ignored,
         )
     }
+
+    private suspend fun needsScreenLookup(party: Party): Boolean =
+        party is Party.Name && device.findContacts(party.name) is ContactLookup.NoPermission
 
     /** Claude를 쓸 수 없을 때의 안내: 왜 안 되는지 + AI 없이 되는 명령. */
     private fun aiFailed(e: LlmException, command: String): String = when (e.kind) {
@@ -408,7 +415,7 @@ class CommandRunner(
         }
         val found = when (val lookup = device.findContacts(name)) {
             ContactLookup.NoPermission -> return Resolved.Fail(
-                "연락처 권한이 없어 이름으로 찾을 수 없습니다. 갤럭시 앱의 설치 점검에서 연락처 권한을 허용하거나, 번호로 말씀해 주세요.",
+                "이름으로 전화·문자하려면 Claude가 필요합니다. AI 없이 하려면 ‘010 1234 5678로 전화해’처럼 번호로 말씀해 주세요.",
             )
             is ContactLookup.Found -> ContactPick.narrow(name, lookup.contacts)
         }

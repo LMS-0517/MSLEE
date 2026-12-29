@@ -233,12 +233,24 @@ class OfflineCommandsTest {
     }
 
     @Test
-    fun `연락처 권한이 없으면 이유를 말하고 Claude에게 넘기지 않는다`() = runTest {
-        val phone = phone().apply { contacts = null }
-        val r = runner(phone).run("엄마한테 전화해")
+    fun `연락처를 읽을 수 없으면 Claude가 화면에서 찾고, Claude도 없으면 번호로 말해 달라고 한다`() = runTest {
+        // 연락처 권한은 앱에 없다(삼성 보이스피싱 방지 기능이 설치를 막아서).
+        val alone = phone().apply { contacts = null }
+        val r = runner(alone, llm = { null }).run("엄마한테 전화해")
         assertEquals(Status.ERROR, r.status)
-        assertTrue(r.spoken.contains("연락처 권한"))
-        assertFalse(phone.actions.any { it.startsWith("call:") })
+        assertTrue(r.spoken, r.spoken.contains("번호로"))
+        assertFalse(alone.actions.any { it.startsWith("call:") })
+
+        val withAi = phone().apply { contacts = null }
+        val llm = FakeLlm(listOf(say("전화 앱을 열었습니다.")))
+        val a = runner(withAi, llm = { llm }).run("엄마한테 전화해")
+        assertEquals(CommandRecord.Kind.AGENT, a.kind)
+
+        // 번호로 말하면 Claude 없이 전화 화면을 연다(확인 후).
+        val byNumber = phone().apply { contacts = null; dialerOnly = true }
+        val n = runner(byNumber, FakeUser(confirmAnswer = true)).run("010-1234-5678로 전화해")
+        assertTrue(byNumber.actions.contains("call:01012345678"))
+        assertTrue(n.spoken.contains("통화 버튼"))
     }
 
     @Test

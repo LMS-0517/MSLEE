@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.net.toUri
 import android.os.BatteryManager
-import android.provider.ContactsContract
 import android.provider.Settings
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -36,8 +35,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.mslee.galaxyvoice.core.action.ActionResult
 import com.mslee.galaxyvoice.core.action.AppEntry
 import com.mslee.galaxyvoice.core.action.Battery
-import com.mslee.galaxyvoice.core.action.Contact
-import com.mslee.galaxyvoice.core.action.ContactLookup
 import com.mslee.galaxyvoice.core.action.DIALER_ONLY
 import com.mslee.galaxyvoice.core.action.GlobalAction
 import com.mslee.galaxyvoice.core.action.SettingsPage
@@ -539,51 +536,12 @@ class AndroidDevice(
         if (service.performGlobalAction(id)) ActionResult.OK else ActionResult.fail("시스템이 동작을 받지 않았습니다")
     }
 
-    override suspend fun findContacts(name: String): ContactLookup = withContext(Dispatchers.IO) {
-        if (service.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
-            return@withContext ContactLookup.NoPermission
-        }
-        val found = ArrayList<Contact>()
-        try {
-            val cols = arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ContactsContract.CommonDataKinds.Phone.TYPE,
-                ContactsContract.CommonDataKinds.Phone.LABEL,
-            )
-            val like = "%" + name.trim().replace("%", "").replace("_", "") + "%"
-            service.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                cols,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf(like),
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-            )?.use { c ->
-                while (c.moveToNext() && found.size < MAX_CONTACTS) {
-                    val display = c.getString(0) ?: continue
-                    val number = c.getString(1) ?: continue
-                    val type = ContactsContract.CommonDataKinds.Phone.getTypeLabel(service.resources, c.getInt(2), c.getString(3)).toString()
-                    val dial = dialable(number)
-                    if (dial.any { it.isDigit() }) found += Contact(display, dial, type)
-                }
-            }
-        } catch (e: Exception) {
-            return@withContext ContactLookup.Found(emptyList())
-        }
-        ContactLookup.Found(found)
-    }
-
+    /**
+     * 번호를 채운 전화 화면만 연다. 통화 버튼은 사용자가 누른다.
+     * (바로 거는 CALL_PHONE 권한은 보이스피싱 방지 기능이 설치를 막아 쓰지 않는다.)
+     */
     override suspend fun call(number: String): ActionResult {
-        val uri = Uri.fromParts("tel", number, null)
-        // 짧은 번호(112·119 같은 긴급·특수 번호)는 시스템이 전화 화면으로 돌리므로 처음부터 전화 화면을 연다.
-        val canCall = service.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
-            number.count { it.isDigit() } > 4
-        if (canCall) {
-            val r = start(Intent(Intent.ACTION_CALL, uri), "전화를 걸 수 없습니다")
-            if (r.ok) return r
-        }
-        // 전화 권한이 없거나 막혔으면 번호만 채운 전화 화면을 연다(통화 버튼은 사용자가 누른다).
-        val r = start(Intent(Intent.ACTION_DIAL, uri), "전화 앱이 없습니다")
+        val r = start(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)), "전화 앱이 없습니다")
         return if (r.ok) ActionResult(true, DIALER_ONLY) else r
     }
 
@@ -781,9 +739,6 @@ class AndroidDevice(
     }
 
     private companion object {
-        /** 이름으로 찾은 연락처를 이보다 많이 읽지 않는다. */
-        const val MAX_CONTACTS = 20
-
         /** 앱 위에 잠깐 뜨는 창(화면 캡처 도구 막대, 엣지 패널). 조작할 앱으로 보지 않는다. 알림창(시스템 UI)은 읽어야 하므로 넣지 않는다. */
         val PASSING_PACKAGES = setOf(
             "com.samsung.android.app.smartcapture",
