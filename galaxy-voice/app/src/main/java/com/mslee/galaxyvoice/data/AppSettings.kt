@@ -40,8 +40,15 @@ class AppSettings(context: Context) {
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     var model: String
-        get() = prefs.getString("model", null)?.takeIf { it in ClaudeLlmClient.MODELS } ?: ClaudeLlmClient.MODEL_OPUS
-        set(value) = prefs.edit { putString("model", value) }
+        get() {
+            // v0.3.0: 기본 모델을 Haiku로 바꿨다. 예전 버전에서 설정을 저장하면 그때 기본값(Opus)이 함께 저장됐으므로
+            // 한 번만 Haiku로 옮긴다. 그 뒤에 직접 고른 모델은 그대로 둔다.
+            if (!prefs.getBoolean(MODEL_DEFAULT_MOVED, false)) {
+                prefs.edit { putString("model", ClaudeLlmClient.MODEL_DEFAULT).putBoolean(MODEL_DEFAULT_MOVED, true) }
+            }
+            return prefs.getString("model", null)?.takeIf { it in ClaudeLlmClient.MODELS } ?: ClaudeLlmClient.MODEL_DEFAULT
+        }
+        set(value) = prefs.edit { putString("model", value).putBoolean(MODEL_DEFAULT_MOVED, true) }
 
     var micPath: MicPath
         get() = runCatching { MicPath.valueOf(prefs.getString("mic_path", null) ?: "AUTO") }.getOrDefault(MicPath.AUTO)
@@ -199,6 +206,7 @@ class AppSettings(context: Context) {
         prefs.getString(key, "").orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }
 
     companion object {
+        private const val MODEL_DEFAULT_MOVED = "model_default_haiku"
         const val MIN_STEPS = 5
         const val MAX_STEPS = 60
         const val TTS_MIN = 0.5f

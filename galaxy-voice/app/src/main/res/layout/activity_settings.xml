@@ -141,22 +141,22 @@
             android:layout_height="wrap_content">
 
             <RadioButton
-                android:id="@+id/modelOpus"
+                android:id="@+id/modelHaiku"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Opus 5.5 — 가장 정확 (명령 1건 약 $0.05~0.15)" />
+                android:text="Haiku 5.5 — 기본. 가장 빠르고 저렴 (명령 1건 약 1~5원)" />
 
             <RadioButton
                 android:id="@+id/modelSonnet"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Sonnet 5.5 — 균형 (약 $0.03~0.08)" />
+                android:text="Sonnet 5.5 — 균형 (약 15~85원)" />
 
             <RadioButton
-                android:id="@+id/modelHaiku"
+                android:id="@+id/modelOpus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Haiku 5.5 — 가장 빠르고 저렴 ($0.005 이하)" />
+                android:text="Opus 5.5 — 가장 정확하지만 느림 (약 25~170원)" />
         </RadioGroup>
 
         <TextView

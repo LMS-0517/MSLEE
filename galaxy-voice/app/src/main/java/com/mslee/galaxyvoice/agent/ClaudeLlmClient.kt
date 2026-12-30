@@ -189,7 +189,10 @@ class ClaudeLlmClient(
         const val MODEL_OPUS = "claude-opus-5-5"
         const val MODEL_SONNET = "claude-sonnet-5-5"
         const val MODEL_HAIKU = "claude-haiku-5-5"
-        val MODELS = listOf(MODEL_OPUS, MODEL_SONNET, MODEL_HAIKU)
+        val MODELS = listOf(MODEL_HAIKU, MODEL_SONNET, MODEL_OPUS)
+
+        /** 기본 모델: 단계마다 가장 빨리 답하고 명령 1건에 몇 원 수준인 Haiku. 어려운 일은 설정에서 Sonnet·Opus로. */
+        const val MODEL_DEFAULT = MODEL_HAIKU
 
         private const val MAX_TOKENS = 16_000L
 

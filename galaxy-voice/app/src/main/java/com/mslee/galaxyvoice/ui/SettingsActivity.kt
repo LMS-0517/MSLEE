@@ -231,8 +231,8 @@ class SettingsActivity : AppCompatActivity() {
         binding.modelGroup.check(
             when (settings.model) {
                 ClaudeLlmClient.MODEL_SONNET -> R.id.modelSonnet
-                ClaudeLlmClient.MODEL_HAIKU -> R.id.modelHaiku
-                else -> R.id.modelOpus
+                ClaudeLlmClient.MODEL_OPUS -> R.id.modelOpus
+                else -> R.id.modelHaiku
             },
         )
         binding.micGroup.check(
@@ -290,8 +290,8 @@ class SettingsActivity : AppCompatActivity() {
     private fun save() {
         settings.model = when (binding.modelGroup.checkedRadioButtonId) {
             R.id.modelSonnet -> ClaudeLlmClient.MODEL_SONNET
-            R.id.modelHaiku -> ClaudeLlmClient.MODEL_HAIKU
-            else -> ClaudeLlmClient.MODEL_OPUS
+            R.id.modelOpus -> ClaudeLlmClient.MODEL_OPUS
+            else -> ClaudeLlmClient.MODEL_HAIKU
         }
         settings.micPath = when (binding.micGroup.checkedRadioButtonId) {
             R.id.micDirect -> MicPath.DIRECT
